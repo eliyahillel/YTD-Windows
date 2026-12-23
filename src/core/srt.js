@@ -17,11 +17,10 @@ export function cutSrt(text, from, to) {
             if (cur && /^\s*\d+\s*$/.test(cur.lines.at(-1) ?? '')) cur.lines.pop();
             cur = a == null || b == null ? null : { a, b, lines: [] };
             if (cur) cues.push(cur);
-        } else cur?.lines.push(line);
+        } else if (line.trim()) cur?.lines.push(line);           // an empty line inside a cue would end it early in some players
     }
     const end = to ?? Infinity;
     return cues.filter((c) => c.b > from + 0.001 && c.a < end).map((c, i) => {
-        while (c.lines.length && !c.lines.at(-1).trim()) c.lines.pop();
         return `${i + 1}\n${stamp(c.a - from)} --> ${stamp(Math.min(c.b, end) - from)}\n${c.lines.join('\n')}\n`;
     }).join('\n');
 }

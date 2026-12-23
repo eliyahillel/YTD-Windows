@@ -70,7 +70,7 @@ test('what went wrong', () => {
         ["WARNING: [youtube] Sign in to confirm you're not a bot\nERROR: [youtube] x: Requested format is not available", null, 'botCheck'], ['WARNING: HTTP Error 429: Too Many Requests\nERROR: nothing specific', null, 'rateLimited'],
         ['ERROR: [youtube] x: This live stream recording is not available.', null, 'unavailable'],
         // a warning isn't the reason
-        ['WARNING: [youtube] x: Some formats are DRM protected\nERROR: The read operation timed out', null, 'network'], ['ERROR: [generic] Unable to download webpage: HTTP Error 404: Not Found', null, 'unavailable'],
+        ['WARNING: [youtube] x: Some formats are DRM protected\nERROR: The read operation timed out', null, 'network'], ['ERROR: [generic] Unable to download webpage: HTTP Error 404: Not Found', null, 'unavailable'], ['ERROR: unable to download video data: HTTP Error 404: Not Found', null, 'extraction'],
     ]) eq(classify(err, pp), want, err);
     Lang.hebrew = true;
     assert.match(friendlyError('ERROR: [generic] Unable to download webpage: HTTP Error 404: Not Found'), /404/);
@@ -120,7 +120,7 @@ test('options → arguments', () => {
 
 test("a clip's subtitles", () => {
     const srt = '1\r\n00:00:01,000 --> 00:00:03,000\r\nראשון\r\n\r\n2\r\n00:01:00,500 --> 00:01:04,000\r\nשני\r\n \r\nשורה\r\n\r\n3\r\n00:01:09,000 --> 00:01:20,000\r\nשלישי\r\n';
-    eq(cutSrt(srt, 60, 70), '1\n00:00:00,500 --> 00:00:04,000\nשני\n \nשורה\n\n2\n00:00:09,000 --> 00:00:10,000\nשלישי\n');
+    eq(cutSrt(srt, 60, 70), '1\n00:00:00,500 --> 00:00:04,000\nשני\nשורה\n\n2\n00:00:09,000 --> 00:00:10,000\nשלישי\n');
     eq(cutSrt(srt, 200, null), '');
 });
 

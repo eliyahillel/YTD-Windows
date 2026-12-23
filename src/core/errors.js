@@ -31,7 +31,8 @@ function classifyText(text, lastPP) {
             'in your country', 'copyright', 'drm', 'live event will begin', 'premieres in',
             'this video is not available', 'no longer available', 'does not exist', 'live stream recording is not available',
             'live event has ended', 'not currently live')) return 'unavailable';
-    if (has('http error 404', 'http error 410') && !has('fragment')) return 'unavailable';
+    // (a 404 on the video's own data is a link that went stale: another way of asking may work)
+    if (has('http error 404', 'http error 410') && !has('fragment', 'video data')) return 'unavailable';
     if (win(32, 33)) return 'locked';
     if (has('permission denied', 'operation not permitted', 'read-only file system', 'errno 13', 'errno 30',
             'unable to create directory', 'unable to open for writing') || win(5, 19, 3)) return 'folder';
