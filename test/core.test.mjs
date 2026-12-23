@@ -67,6 +67,7 @@ test('what went wrong', () => {
         ['ERROR: unable to open for writing: [WinError 112] אין די מקום בדיסק', null, 'diskFull'], ["ERROR: [WinError 5] הגישה נדחתה: 'C:\\\\x'", null, 'folder'], ['ERROR: [WinError 32] הקובץ בשימוש', null, 'locked'],
         ['ERROR: [WinError 206] שם הקובץ ארוך מדי', null, 'nameTooLong'], ['ERROR: <urlopen error [Errno 11001] getaddrinfo failed>', null, 'offline'], ['ERROR: [WinError 10054] החיבור נסגר', null, 'network'], ["ERROR: unable to open for writing: [Errno 13] Permission denied: 'x'", null, 'folder'],
         ['spawn C:\\x\\yt-dlp.exe EACCES', null, 'blocked'], ['spawn UNKNOWN', null, 'blocked'],
+        ['ERROR: [youtube] x: This live stream recording is not available.', null, 'unavailable'],
         // a warning isn't the reason
         ['WARNING: [youtube] x: Some formats are DRM protected\nERROR: The read operation timed out', null, 'network'], ['ERROR: [generic] Unable to download webpage: HTTP Error 404: Not Found', null, 'unavailable'],
     ]) eq(classify(err, pp), want, err);

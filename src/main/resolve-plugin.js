@@ -68,6 +68,8 @@ export class ResolvePlugin {
         try {
             const names = (await readdir(src())).filter((n) => !n.startsWith('.'));
             for (const n of names) await copyFile(path.join(src(), n), path.join(dir, n));
+            const manifest = path.join(dir, 'manifest.xml');
+            await writeFile(manifest, (await readFile(manifest, 'utf8')).replace(/<Version>.*<\/Version>/, `<Version>${this.version}</Version>`));
             for (const n of await readdir(dir)) if (![...names, LIB, '.ytd-stamp'].includes(n)) await rm(path.join(dir, n), { recursive: true, force: true });
             const have = await readFile(path.join(dir, LIB)).catch(() => null);
             if (!have || !have.equals(await readFile(lib))) await copyFile(lib, path.join(dir, LIB));

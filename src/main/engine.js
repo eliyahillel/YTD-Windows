@@ -21,6 +21,7 @@ import { detectEncoder } from './encoders.js';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const exists = (p) => !!p && existsSync(p);
 const sizeOf = (p) => { try { return statSync(p).size; } catch { return 0; } };
+const madeBefore = (p, t) => { try { const s = statSync(p); return Math.max(s.mtimeMs, s.birthtimeMs) < t; } catch { return false; } };
 const stem = (p) => { const x = path.parse(p); return path.join(x.dir, x.name); };
 const jobDir = (m, job) => path.join(job.outDir ?? m.s.outputDir, ...(job.folder ? [job.folder] : []));
 const cookiesActive = (m, job) => !!m.s.cookiesBrowser && !job.fix.noCookies;
@@ -145,8 +146,9 @@ function handleLine(m, job, line, isErr) {
         if (job.info.isLive) { job.detail = L('מקליט שידור חי…', 'Recording live stream…'); m.saveHistory(); }
         // A file with this exact name is already there. yt-dlp would skip it or overwrite it without asking, depending
         // on the case; stop here and decide ourselves, before anything is touched.
+        // (A short download can be over before this line is read: a file made since the attempt began is its own.)
         const target = finalPath(job);
-        if (!job.fix.forceOverwrite && !job.qualityAbort && !job.existingFile && exists(target)) {
+        if (!job.fix.forceOverwrite && !job.qualityAbort && !job.existingFile && madeBefore(target, job.attemptAt)) {
             job.existingFile = target;
             stop(job);
         }
@@ -483,7 +485,12 @@ async function rescueRecording(job) {
         if (!f.rest.endsWith('.part') || sizeOf(f.file) < 2048) continue;
         let n = 1, to;
         do { to = `${stem(job.basePath)} (${L('חלק', 'part')} ${n++}).ts`; } while (exists(to));
-        await rename(f.file, to).then(() => job.note(`kept the earlier recording as ${to}`), (e) => job.note(`couldn't keep the earlier recording: ${e.message}`));
+        for (let i = 0; ; i++) {
+            try { await rename(f.file, to); job.note(`kept the earlier recording as ${to}`); break; } catch (e) {
+                if (i === 6) { job.note(`couldn't keep the earlier recording: ${e.message}`); break; }
+                await sleep(300 * (i + 1));
+            }
+        }
     }
 }
 
@@ -565,6 +572,7 @@ export async function runJob(m, job) {
     job.note(`=== ${job.info.url} | ${job.subtitle}`);
     job.startedAt = Date.now() - 1000;
     m.changed();
+    if (job.restored) await m.tidy;
     const problem = await preflight(m, job);
     if (problem) return fail(m, job, problem);
 
@@ -593,7 +601,7 @@ export async function runJob(m, job) {
         if (!yt) return fail(m, job, L('yt-dlp חסר. ייתכן שהאנטי-וירוס מחק אותו.', 'yt-dlp is missing. Your antivirus may have removed it.'));
         if (attempt > 14) return fail(m, job, friendlyError(lastError));          // never loop forever
         Object.assign(job, { state: 'running', progress: null, basePath: null, output: null, stalled: false, lastPP: null,
-                             qualityAbort: null, existingFile: null, lastActivity: Date.now() });
+                             qualityAbort: null, existingFile: null, lastActivity: Date.now(), attemptAt: Date.now() - 20 });
         if (attempt === 1) job.detail = L('מתחבר…', 'Connecting…');
         job.note(`--- attempt ${attempt}: ${describeRemedies(fix())}`);
         m.changed();

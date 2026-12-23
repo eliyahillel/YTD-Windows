@@ -12,6 +12,7 @@ import { Bridge } from './bridge.js';
 import { ResolvePlugin } from './resolve-plugin.js';
 import { Tools } from './tools.js';
 import { clearCookieFiles } from './cookies.js';
+import { cleanExit, stopLeftovers } from './leftovers.js';
 import { stopFully } from './engine.js';
 
 app.setName('YTD');
@@ -248,6 +249,7 @@ app.on('will-quit', () => {
     m?.bridge?.stop();
     m?.killAll();
     clearCookieFiles();
+    cleanExit();
 });
 
 app.whenReady().then(() => {
@@ -257,6 +259,7 @@ app.whenReady().then(() => {
     if (!m.s.soundName) m.s.soundName = defaultSound();
     nativeTheme.themeSource = m.s.appearance;
     nativeTheme.on('updated', () => { for (const w of windows()) w.setBackgroundColor(colors().backgroundColor); });
+    m.tidy = stopLeftovers().catch(() => {});
     m.plugin = new ResolvePlugin(app.getVersion());
     m.bridge = new Bridge(m);
     clearCookieFiles(true);

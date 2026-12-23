@@ -23,7 +23,8 @@ export function classify(rawErr, lastPP) {
             'requires authentication')) return 'auth';
     if (has('video unavailable', 'video is unavailable', 'has been removed', 'unsupported url', 'is not a valid url', 'has been terminated',
             'in your country', 'copyright', 'drm', 'live event will begin', 'premieres in',
-            'this video is not available', 'no longer available', 'does not exist')) return 'unavailable';
+            'this video is not available', 'no longer available', 'does not exist', 'live stream recording is not available',
+            'live event has ended', 'not currently live')) return 'unavailable';
     if (has('http error 404', 'http error 410') && !has('fragment')) return 'unavailable';
     if (win(32, 33)) return 'locked';
     if (has('permission denied', 'operation not permitted', 'read-only file system', 'errno 13', 'errno 30',
@@ -62,6 +63,9 @@ export function friendlyError(err, f = null) {
         ['has been terminated', () => L('הערוץ שהעלה את הסרטון נסגר', 'The channel that uploaded this video was closed')],
         ['drm', () => L('הסרטון מוגן מפני העתקה (DRM) ואי אפשר להוריד אותו', "This video is copy-protected (DRM) and can't be downloaded")],
         ['live event will begin', () => L('השידור החי עוד לא התחיל', "The live stream hasn't started yet")],
+        ['live stream recording is not available', () => L('השידור הסתיים, והאתר לא מציע הקלטה שלו', "The stream has ended and the site doesn't offer a recording of it")],
+        ['live event has ended', () => L('השידור הסתיים', 'The live stream has ended')],
+        ['not currently live', () => L('הערוץ לא משדר כרגע', "The channel isn't live right now")],
         ['premieres in', () => L('הסרטון עוד לא שודר (בכורה מתוזמנת)', "This video hasn't premiered yet")],
         ['video unavailable', gone], ['video is unavailable', gone],
         ['has been removed', () => L('הסרטון הוסר', 'The video was removed')],

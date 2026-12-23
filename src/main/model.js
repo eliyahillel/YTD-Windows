@@ -75,6 +75,7 @@ export class Model {
     profiles = [];
     hw = 'cpu';
     rev = 0;                             // goes up when the app itself changes a text field, so windows take the new text
+    tidy = null;                         // done when nothing a crashed run left behind is still running
     #settingsFile = path.join(dataDir, 'settings.json');
     #historyFile = path.join(dataDir, 'history.json');
     #fetchId = 0;                        // each new link outdates the requests of the previous one

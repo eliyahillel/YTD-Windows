@@ -16,9 +16,11 @@ pages.set('/page.html', (_n, r) => html(r, `<html><head><meta property="og:title
 pages.set('/long.html', (_n, r) => html(r, `<html><head><meta property="og:title" content="${'שם ארוך מאוד של סרטון '.repeat(14)}"><meta property="og:image" content="${site}cover.jpg"><meta property="og:video" content="${site}other.mp4"><meta property="og:video:type" content="video/mp4"></head><body></body></html>`));
 // a stream with H.264 up to 360p and VP9 up to 720p, like YouTube's
 mkdirSync(F('vp9'));
-ff('-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30:d=6', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-b:v', '1M', '-g', '60', '-f', 'hls', '-hls_segment_type', 'fmp4', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_fmp4_init_filename', 'v9.mp4', F('vp9', 'v9.m3u8'));
-ff('-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=30:d=6', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '60', '-f', 'hls', '-hls_segment_type', 'fmp4', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_fmp4_init_filename', 'v264.mp4', F('vp9', 'v264.m3u8'));
-ff('-f', 'lavfi', '-i', 'sine=440:d=6', '-c:a', 'aac', '-f', 'hls', '-hls_segment_type', 'fmp4', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_fmp4_init_filename', 'a.mp4', F('vp9', 'a.m3u8'));
+process.chdir(F('vp9'));             // relative names: ffmpeg on Windows loses the folder of the first piece otherwise
+ff('-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30:d=6', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-b:v', '1M', '-g', '60', '-f', 'hls', '-hls_segment_type', 'fmp4', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_fmp4_init_filename', 'v9.mp4', 'v9.m3u8');
+ff('-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=30:d=6', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '60', '-f', 'hls', '-hls_segment_type', 'fmp4', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_fmp4_init_filename', 'v264.mp4', 'v264.m3u8');
+ff('-f', 'lavfi', '-i', 'sine=440:d=6', '-c:a', 'aac', '-f', 'hls', '-hls_segment_type', 'fmp4', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_fmp4_init_filename', 'a.mp4', 'a.m3u8');
+process.chdir(import.meta.dirname);
 writeFileSync(F('vp9', 'both.m3u8'), `#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="main",DEFAULT=YES,URI="a.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,FRAME-RATE=30,CODECS="avc1.42c01e,mp4a.40.2",AUDIO="a"\nv264.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720,FRAME-RATE=30,CODECS="vp09.00.31.08,mp4a.40.2",AUDIO="a"\nv9.m3u8\n`);
 const hls = 'vp9/both.m3u8';
 // a playlist: three videos (and one of 60)
@@ -46,6 +48,21 @@ const cases = {
         assert.ok(files.some((f) => f.endsWith('.mp4')) && files.some((f) => f.endsWith('.jpg')) && files.some((f) => f.endsWith('_info.txt')), files.join('\n'));
         assert.ok(probe(j.output).streams.some((x) => x.disposition.attached_pic), 'the cover is inside');
         for (const f of files) assert.ok(!/[<>:"|?*]/.test(f), f);
+    },
+    async 'the upload date, a clip, and the description file'(a) {
+        pages.set('/dated.html', (_n, r) => html(r, `<html><head><title>x</title><script type="application/ld+json">{"@context":"https://schema.org","@type":"VideoObject","name":"Dated","description":"שורה 1\\nשורה 2","uploadDate":"2020-05-17","duration":"PT20S","thumbnailUrl":"${site}cover.jpg","contentUrl":"${site}movie.mp4"}</script></head><body></body></html>`));
+        await a.act('advValue', 'mtime', '1');
+        await a.act('set', 'wantInfo', true);
+        await get(a, 'dated.html');
+        const s = await ended(a), f = state(s).output;
+        assert.equal(state(s).state, 'done', story(state(s)));
+        const d = statSync(f).mtime;
+        assert.deepEqual([d.getFullYear(), d.getMonth() + 1, d.getDate()], [2020, 5, 17]);
+        const text = readFileSync(path.join(path.dirname(f), '_info.txt'), 'utf8');
+        assert.ok(text.includes('Date: 2020-05-17\r\n') && text.includes('שורה 1\r\nשורה 2'), text);
+        // a link that starts at a time past the end is not a clip
+        await a.act('url', site + 'dated.html?t=50');
+        assert.equal((await a.until((x) => x.info, 40_000)).useRanges, false);
     },
     'a very long title in a deep folder': [() => ({ YTD_OUT: F('עמוק', 'תיקייה '.repeat(6).trim(), 'x'.repeat(40)) }), async (a) => {
         for (const k of ['wantThumb', 'wantInfo']) await a.act('set', k, true);
@@ -240,7 +257,8 @@ const cases = {
             s = await ended(b);
             assert.ok(state(s).state === 'done' && seconds(state(s).output) > 2, story(state(s)));
             const rescued = out(a).find((f) => f.endsWith('.ts'));
-            assert.ok(rescued && seconds(at(a, rescued)) > 2, out(a).join('\n') + '\n' + story(state(s)));
+            assert.ok(rescued && seconds(at(a, rescued)) > 2, out(a).join('\n') + '\n' + story(state(s)) + '\n' + b.errors.slice(0, 5).join('\n'));
+            if (process.platform === 'win32') assert.ok(b.errors.some((l) => l.includes('left behind')), b.errors.slice(0, 5).join('\n'));
         } finally { await b.quit(); }
     },
     'damaged settings and list': [() => { const d = F('damaged'); mkdirSync(d); writeFileSync(path.join(d, 'settings.json'), '{"language": "en", "kind'); writeFileSync(path.join(d, 'history.json'), '[{"title": "x"'); return { YTD_DATA: d }; }, async (a) => {
@@ -292,6 +310,7 @@ const cases = {
         assert.deepEqual(readdirSync(dir).sort(), want);
         const hash = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
         assert.equal(hash(path.join(dir, 'icon.png')), hash(path.resolve(import.meta.dirname, '../panel/icon.png')));
+        assert.ok(readFileSync(path.join(dir, 'manifest.xml'), 'utf8').includes(`<Version>${s.updates.appVersion}</Version>`));
         writeFileSync(path.join(dir, 'left-over.js'), 'old');           // a file an older version had
         await a.act('installPlugin');
         assert.ok(!existsSync(path.join(dir, 'left-over.js')));
@@ -299,4 +318,4 @@ const cases = {
         assert.ok(!existsSync(dir) && !(await a.state()).plugin.installed);
     }],
 };
-await runCases(cases, 5);
+await runCases(cases);

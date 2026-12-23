@@ -58,7 +58,8 @@ export class Job {
     dupCount = 0;
     uploadDate = null;
     meta = null;                 // what the description file is written from
-    startedAt = 0;
+    startedAt = 0;               // this run of the job, and this attempt of it
+    attemptAt = 0;
     ffDone = false;
     order = 0;                   // place in the queue, independent of the place in the list
     log = [];

@@ -61,14 +61,15 @@ export const get = async (a, name, before = async () => {}) => {
     await before();
     await a.act('download');
 };
-export const ended = (a, n = 1, ms = 90_000) => a.until((s) => s.jobs.length >= n && s.jobs.every((j) => ['done', 'failed', 'cancelled'].includes(j.state)), ms);
+export const ended = (a, n = 1, ms = process.env.CI ? 150_000 : 90_000) => a.until((s) => s.jobs.length >= n && s.jobs.every((j) => ['done', 'failed', 'cancelled'].includes(j.state)), ms);
 export const out = (a) => { const d = path.join(a.data, 'out'); return existsSync(d) ? readdirSync(d, { recursive: true }).map(String).sort() : []; };
 export const at = (a, f) => path.join(a.data, 'out', f);
 /// How a job went, for a failed check's message.
 export const story = (j) => `${j.state} · ${j.detail} · ${j.output}\n${j.log.join('\n')}`;
 
 /// Runs the cases (name → test, or [environment, test]); words after the script's name choose among them.
-export async function runCases(cases, abreast = 4) {
+/// (GitHub's Windows machines are several times slower than a Mac, so fewer run side by side there.)
+export async function runCases(cases, abreast = process.env.CI ? 3 : 4) {
     const only = process.argv.slice(2), todo = Object.keys(cases).filter((n) => !only.length || only.some((o) => n.includes(o)));
     let bad = 0;
     await Promise.all(Array.from({ length: abreast }, async () => {
@@ -76,13 +77,13 @@ export async function runCases(cases, abreast = 4) {
             const t = Date.now(), [env, test] = Array.isArray(cases[n]) ? cases[n] : [{}, cases[n]];
             let a;
             try { a = await launch({ YTD_LANG: 'en', ...(typeof env === 'function' ? env() : env) }); await test(a); console.log(`✔ ${n} (${((Date.now() - t) / 1000).toFixed(0)}s)`); } catch (e) { bad++; console.log(`✖ ${n}\n  ${String(e.stack ?? e).split('\n').slice(0, 40).join('\n  ')}`); }
-            finally { await a?.quit().catch(() => {}); if (a) rmSync(a.data, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
+            finally { await a?.quit().catch(() => {}); if (a) try { rmSync(a.data, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch (e) { console.log(`  (couldn't clean up after "${n}": ${e.message})`); } }
         }
     }));
     if (maker) { const e = new Promise((r) => maker.once('exit', r)); maker.kill('SIGKILL'); await e; }
     server.closeAllConnections();
     server.close();
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+    try { rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch {}
     console.log(bad ? `${bad} failed` : 'all passed');
     process.exit(bad ? 1 : 0);
 }
