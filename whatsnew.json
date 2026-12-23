@@ -1,0 +1,11 @@
+{
+  "versions": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-23",
+      "items": [
+        { "icon": "monitor", "he": "YTD ל-Windows: כל מה שיש בגרסת המק, כולל הפאנל ל-DaVinci Resolve Studio", "en": "YTD for Windows: everything the Mac version does, including the DaVinci Resolve Studio panel" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,110 @@
+// What yt-dlp tells about a video or a playlist, reduced to what YTD uses. Plain data, safe to send to a window.
+import { L } from './lang.js';
+import { looksLikeURL, safeName } from './text.js';
+import { codecFamily } from './options.js';
+
+const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
+const str = (v) => (typeof v === 'string' ? v : null);
+
+/// One row of a video's format table.
+function formatRow(f) {
+    if (!f.format_id) return null;
+    const vc = f.vcodec ?? 'none', ac = f.acodec ?? 'none';
+    if (vc === 'none' && ac === 'none') return null;                 // storyboards and the like
+    if ((f.protocol || '').includes('mhtml')) return null;
+    const w = num(f.width) || 0, h = num(f.height) || 0, fps = Math.round(num(f.fps) || 0);
+    const hdr = f.dynamic_range && f.dynamic_range !== 'SDR' ? f.dynamic_range : null;
+    return { id: f.format_id, ext: f.ext ?? '', res: vc === 'none' ? null : w && h ? `${w}×${h}` : (f.resolution ?? ''), fps: fps || null,
+             vcodec: vc === 'none' ? '' : vc.split('.')[0], acodec: ac === 'none' ? '' : ac.split('.')[0],
+             kbps: num(f.tbr) != null ? Math.round(f.tbr) : null, size: num(f.filesize) ?? num(f.filesize_approx),
+             note: [f.format_note, hdr].filter(Boolean).join(' · '),
+             kind: vc === 'none' ? 'audio' : ac === 'none' ? 'video' : 'both' };
+}
+
+const blank = { uploader: '', duration: null, thumbnail: null, maxHeight: null, heights: [], maxH264: 100_000, codecMax: {}, fps: null,
+                id: null, chapters: [], liveStatus: null, isLive: false, hasAudio: null, videoFormatCount: 0, formatRows: [],
+                clientStep: 0, uploadDate: null };
+
+/// Resolutions are the short side, the way YouTube names them: 1080 = "1080p", also for vertical videos.
+export function videoInfo(json, url) {
+    const formats = Array.isArray(json.formats) ? json.formats : [];
+    const hs = new Set(), codecMax = {};
+    let h264 = 0, count = 0, topFps = 0;
+    for (const f of formats) {
+        const h = num(f.height);
+        if (!f.vcodec || f.vcodec === 'none' || !h) continue;
+        const res = num(f.width) ? Math.min(f.width, h) : h;
+        count++;
+        hs.add(res);
+        topFps = Math.max(topFps, num(f.fps) || 0);
+        const fam = codecFamily(f.vcodec);
+        if (fam) codecMax[fam] = Math.max(codecMax[fam] || 0, res);
+        if (fam === 'h264') h264 = Math.max(h264, res);
+    }
+    const heights = [...hs].sort((a, b) => b - a);
+    const maxHeight = heights[0] ?? num(json.height);
+    return { ...blank, url, title: str(json.title) ?? L('ללא שם', 'Untitled'), uploader: str(json.uploader) ?? str(json.channel) ?? '',
+             duration: num(json.duration), thumbnail: str(json.thumbnail), heights, maxHeight,
+             maxH264: count ? h264 : (maxHeight ?? 100_000),       // no codec info: assume what the site serves is compatible
+             codecMax, fps: topFps > 0 ? Math.round(topFps) : null, id: str(json.id),
+             chapters: (json.chapters || []).filter((c) => num(c.start_time) != null && num(c.end_time) > c.start_time)
+                 .map((c) => ({ title: str(c.title) ?? '', start: c.start_time, end: c.end_time })),
+             liveStatus: str(json.live_status), isLive: json.live_status === 'is_live',
+             hasAudio: formats.length ? formats.some((f) => (f.acodec ?? 'none') !== 'none') : null,
+             videoFormatCount: count, formatRows: formats.map(formatRow).filter(Boolean), uploadDate: str(json.upload_date) };
+}
+
+/// A video listed inside a playlist: we know its name and link, not yet its formats.
+function playlistEntry(e) {
+    const u = str(e?.url) ?? str(e?.webpage_url), t = str(e?.title);
+    if (!u || !looksLikeURL(u) || !t || t.startsWith('[Private video]') || t.startsWith('[Deleted video]')) return null;
+    if (e.ie_key === 'YoutubeTab' || e._type === 'playlist') return null;       // a list inside a list, not a video
+    return { ...blank, url: u, title: t, uploader: str(e.uploader) ?? str(e.channel) ?? '', duration: num(e.duration),
+             thumbnail: str(e.thumbnails?.at?.(-1)?.url) ?? str(e.thumbnail), id: str(e.id), liveStatus: str(e.live_status),
+             isLive: e.live_status === 'is_live' };
+}
+
+export function playlistInfo(json) {
+    if (json._type !== 'playlist') return null;
+    const title = str(json.title) ?? L('פלייליסט', 'Playlist');
+    // a channel's home page lists its tabs, each with videos of its own: take the videos, each once
+    const flat = (json.entries || []).flatMap((e) => (e?._type === 'playlist' ? e.entries ?? [] : [e])), seen = new Set();
+    const entries = flat.map(playlistEntry).filter((e) => e && !seen.has(e.url) && seen.add(e.url));
+    return entries.length ? { title, entries, folderName: safeName(title, 80, 'Playlist') } : null;
+}
+
+/// A download restored from the saved list.
+export function historyInfo(h) {
+    return { ...blank, url: h.url, title: h.title, uploader: h.uploader ?? '', duration: h.pending?.duration ?? null, isLive: !!h.pending?.live,
+             thumbnail: h.thumbnail ?? null, id: h.videoID ?? null };
+}
+
+/// YouTube sometimes hands out a crippled list (one 360p stream) instead of the real one.
+export const looksDegraded = (i) => i.videoFormatCount > 0 && i.videoFormatCount <= 2 && (i.maxHeight ?? 0) <= 360;
+/// True when formats weren't loaded yet (playlist entries, restored downloads).
+export const formatsUnknown = (i) => !i.heights.length && !Object.keys(i.codecMax).length;
+
+/// The resolution a download with these choices should come out at.
+export function expectedRes(i, cap, h264Native, converting) {
+    if (!i.heights.length) return null;
+    const pool = h264Native ? i.heights.filter((h) => h <= i.maxH264) : i.heights;
+    if (!pool.length) return null;
+    let limit = cap === 0 ? Infinity : cap;
+    if (converting) limit = Math.min(limit, 2160);
+    const fits = pool.filter((h) => h <= limit);
+    return fits.length ? Math.max(...fits) : Math.min(...pool);
+}
+
+/// The codec a VP9/AV1 choice really gets: resolution comes first, so another codec steps in when only it goes that high.
+export function realCodec(i, codec, height) {
+    if (codec === 'h264' || height == null || (i.codecMax[codec] ?? 0) >= height) return codec;
+    return ['av1', 'vp9', 'h264'].find((c) => (i.codecMax[c] ?? 0) >= height) ?? codec;
+}
+
+/// The codec the site serves at its best quality (at equal resolution: AV1, then VP9, then H.264, like yt-dlp).
+export function originalCodec(i) {
+    const vals = Object.values(i?.codecMax ?? {});
+    if (!vals.length) return null;
+    const top = Math.max(...vals);
+    return ['av1', 'vp9', 'h264'].find((c) => i.codecMax[c] === top);
+}

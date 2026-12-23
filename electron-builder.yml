@@ -1,0 +1,32 @@
+# Builds the Windows installer (works from a Mac too). See scripts/dist.mjs.
+appId: com.eliyahillel.ytd.windows
+productName: YTD
+copyright: MIT, eliyahillel
+directories: { output: dist, buildResources: build }
+files:
+  - src/**
+  - package.json
+  - whatsnew.json
+  - UPDATE_PUBLIC_KEY
+  - node_modules/htm/**
+  - node_modules/preact/**
+asar: true
+extraResources:
+  - { from: vendor/win-x64, to: tools }
+  - { from: helpers, to: helpers }
+  - { from: panel, to: panel }
+  - { from: licenses, to: licenses }
+electronLanguages: [en-US, he]
+win:
+  target: [{ target: nsis, arch: [x64] }]
+  icon: build/icon.ico
+  verifyUpdateCodeSignature: false
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: YTD-Setup.exe
+  deleteAppDataOnUninstall: false
+  installerLanguages: [en_US, he_IL]
+  differentialPackage: false
+publish: null
+npmRebuild: false

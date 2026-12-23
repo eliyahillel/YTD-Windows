@@ -1,0 +1,27 @@
+{
+  "name": "ytd-windows",
+  "productName": "YTD",
+  "version": "1.0.0",
+  "description": "Download video and audio from YouTube and hundreds of other sites",
+  "author": "eliyahillel",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/",
+    "vendor": "node scripts/vendor.mjs",
+    "icons": "node scripts/icons.mjs",
+    "dist": "node scripts/dist.mjs"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "lucide-static": "^1.96.0"
+  },
+  "dependencies": {
+    "htm": "^3.1.1",
+    "preact": "^11.3.0"
+  }
+}

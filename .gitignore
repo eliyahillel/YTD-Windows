@@ -1,0 +1,9 @@
+node_modules/
+vendor/
+dist/
+.DS_Store
+# agent docs stay local (not published), same as in the Mac repo
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+PROJECT.md

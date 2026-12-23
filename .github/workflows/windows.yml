@@ -1,0 +1,35 @@
+# Checks the app on a real Windows: the logic, whole downloads, the installer, and pictures of every screen.
+name: Windows
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+concurrency: { group: windows, cancel-in-progress: true }
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - uses: actions/cache@v6
+        with: { path: vendor, key: "vendor-${{ hashFiles('scripts/vendor.mjs') }}" }
+      - run: npm run vendor
+      - run: node scripts/check-app.mjs
+      - run: node scripts/check-windows.mjs
+        if: always()
+      - run: node scripts/shots.mjs shots
+        if: always()
+      - run: npm run dist
+      - run: node scripts/check-installer.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows
+          retention-days: 7
+          path: |
+            shots
+            dist/YTD-Setup.exe

@@ -1,0 +1,18 @@
+YTD for Windows carries these programs (in resources\tools) and runs them as separate programs. Each keeps its own license:
+
+yt-dlp 2026.12.12 — The Unlicense (public domain). https://github.com/yt-dlp/yt-dlp
+  (the official "yt-dlp_win" folder build; it includes Python and its libraries under their own licenses)
+
+FFmpeg 9.1 (ffmpeg, ffprobe) — GNU General Public License version 3.
+  Binaries: the "essentials" build from https://www.gyan.dev/ffmpeg/builds/ (https://github.com/GyanD/codexffmpeg/releases/tag/9.1)
+  Source of this exact version: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+  License text: GPL-3.0.txt, next to this file.
+  On request, the developer of YTD will provide the complete corresponding source for these binaries.
+
+Deno 2.9.10 — MIT License. https://github.com/denoland/deno
+
+The app itself is built with:
+Electron — MIT License. https://github.com/electron/electron (Chromium's own notices: LICENSES.chromium.html in the app's folder)
+Preact — MIT License. https://github.com/preactjs/preact
+htm — Apache License 2.0. https://github.com/developit/htm
+Lucide (interface icons) — ISC License. https://lucide.dev
