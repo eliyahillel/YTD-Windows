@@ -9,7 +9,7 @@ const str = (v) => (typeof v === 'string' ? v : null);
 /// One row of a video's format table.
 function formatRow(f) {
     if (!f.format_id) return null;
-    const vc = f.vcodec ?? 'none', ac = f.acodec ?? 'none';
+    const vc = f.vcodec ?? '', ac = f.acodec ?? '';                 // missing = the site doesn't say; "none" = there is none
     if (vc === 'none' && ac === 'none') return null;                 // storyboards and the like
     if ((f.protocol || '').includes('mhtml')) return null;
     const w = num(f.width) || 0, h = num(f.height) || 0, fps = Math.round(num(f.fps) || 0);
@@ -31,7 +31,7 @@ export function pickSubTracks(manual, automatic) {
 
 const blank = { uploader: '', duration: null, thumbnail: null, maxHeight: null, heights: [], maxH264: 100_000, codecMax: {}, fps: null,
                 id: null, chapters: [], liveStatus: null, isLive: false, hasAudio: null, videoFormatCount: 0, formatRows: [],
-                clientStep: 0, uploadDate: null, subTracks: null };
+                clientStep: 0, uploadDate: null, subTracks: null, idIsFileName: false };
 
 /// Resolutions are the short side, the way YouTube names them: 1080 = "1080p", also for vertical videos.
 export function videoInfo(json, url) {
@@ -57,7 +57,7 @@ export function videoInfo(json, url) {
              codecMax, fps: topFps > 0 ? Math.round(topFps) : null, id: str(json.id),
              chapters: (json.chapters || []).filter((c) => num(c.start_time) != null && num(c.end_time) > c.start_time)
                  .map((c) => ({ title: str(c.title) ?? '', start: c.start_time, end: c.end_time })),
-             liveStatus: str(json.live_status), isLive: json.live_status === 'is_live',
+             liveStatus: str(json.live_status), isLive: json.live_status === 'is_live', idIsFileName: json.extractor_key === 'Generic',
              hasAudio: formats.length ? formats.some((f) => (f.acodec ?? 'none') !== 'none') : null,
              videoFormatCount: count, formatRows: formats.map(formatRow).filter(Boolean), uploadDate: str(json.upload_date),
              subTracks: { all: pickSubTracks(Object.keys(json.subtitles ?? {}), Object.keys(json.automatic_captions ?? {})), own: pickSubTracks(Object.keys(json.subtitles ?? {}), []) } };
@@ -91,7 +91,7 @@ export function playlistInfo(json) {
 
 /// A download restored from the saved list.
 export function historyInfo(h) {
-    return { ...blank, url: h.url, title: h.title, uploader: h.uploader ?? '', duration: h.pending?.duration ?? null, isLive: !!h.pending?.live,
+    return { ...blank, url: h.url, title: h.title, uploader: h.uploader ?? '', duration: h.pending?.duration ?? null, isLive: !!h.pending?.live, idIsFileName: !!h.idIsFileName,
              thumbnail: h.thumbnail ?? null, id: h.videoID ?? null };
 }
 
@@ -109,6 +109,13 @@ export function expectedRes(i, cap, h264Native, converting) {
     if (converting) limit = Math.min(limit, 2160);
     const fits = pool.filter((h) => h <= limit);
     return fits.length ? Math.max(...fits) : Math.min(...pool);
+}
+
+/// Is it the same video, going by its link or its id? Ids mean something only within one site.
+export function sameVideoLink(a, b) {
+    const site = (u) => { try { return new URL(u).hostname.replace(/^(www|m)\./, ''); } catch { return u; } }, yt = (u) => /(^|\.)(youtube\.com|youtu\.be)$/.test(site(u));
+    if (a.url === b.url) return true;
+    return !!a.id && a.id === b.id && !a.idIsFileName && !b.idIsFileName && (site(a.url) === site(b.url) || (yt(a.url) && yt(b.url)));
 }
 
 /// The codec the site serves at its best quality (at equal resolution: AV1, then VP9, then H.264, like yt-dlp).

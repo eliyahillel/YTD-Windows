@@ -82,7 +82,7 @@ function InputSection({ st, openAdvanced }) {
             <${Chip} on=${st.advancedCount > 0} icon="sliders-horizontal" title=${L('פרמטרים של yt-dlp ועיבוד ב-ffmpeg', 'yt-dlp parameters and ffmpeg processing')} onClick=${openAdvanced}>${L('מתקדם', 'Advanced')}${st.advancedCount > 0 && ` · ${st.advancedCount}`}<//></div>
         ${st.useRanges && !st.downloadsPlaylist && !live && html`<${Ranges} st=${st}/>`}
         ${live && html`<p class="note red"><${Icon} n="radio"/>${L('זה שידור חי. ההקלטה מתחילה מעכשיו ונמשכת עד שתעצור אותה, והקובץ נשמר כשעוצרים.', 'This is a live stream. Recording starts now and runs until you stop it; the file is saved when you stop.')}</p>`}
-        ${needsConversion(o) && html`<p class="note orange"><${Icon} n="triangle-alert"/>${L(`${quality} ב-H.264 דורש המרה במחשב, וזה איטי. כדי לקבל את הקובץ מהר: 1080p, או VP9/AV1.`,
+        ${needsConversion(o) && !live && html`<p class="note orange"><${Icon} n="triangle-alert"/>${L(`${quality} ב-H.264 דורש המרה במחשב, וזה איטי. כדי לקבל את הקובץ מהר: 1080p, או VP9/AV1.`,
             `${quality} in H.264 has to be converted on your computer, which is slow. For a fast download pick 1080p, or VP9/AV1.`)}</p>`}
     </section>`;
 }

@@ -1,7 +1,9 @@
 // Installs dist/YTD-Setup.exe on this Windows, runs the installed app, updates it in place, removes it. For test machines only.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { createServer } from 'node:http';
 import path from 'node:path';
 import { launch } from './drive.mjs';
 
@@ -25,10 +27,21 @@ console.log(`✔ the installed app runs: YTD ${s.updates.appVersion}, yt-dlp ${s
 await a.quit();
 
 mkdirSync(path.join(process.env.LOCALAPPDATA, 'YTD', 'signin', 'chrome'), { recursive: true });
+// the whole way of an update: the installed app finds it, downloads it, checks the signature, and hands over to it
+const key = generateKeyPairSync('ed25519'), data = readFileSync(setup), signature = sign(null, data, key.privateKey).toString('base64');
+const server = createServer((q, r) => { if (q.url === '/update.json') r.end(JSON.stringify({ version: '9.9.9', url: `http://127.0.0.1:${server.address().port}/setup.exe`, edSignature: signature })); else if (q.url === '/setup.exe') r.end(data); else { r.writeHead(404); r.end(); } });
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const before = statSync(exe).ctimeMs;
+const old = await launch({ YTD_LANG: 'en', YTD_NOUPDATE: '', YTD_FEED: `http://127.0.0.1:${server.address().port}/update.json`, YTD_UPDATEKEY: key.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64') }, exe);
+await old.until((x) => x.updates.appState === 'available', 40_000);
 t = Date.now();
-execFileSync(setup, ['--updated', '/S', '--force-run'], { stdio: 'inherit' });
+old.act('installApp').catch(() => {});                    // (the app is gone before it can answer)
+await new Promise((r) => (old.p.exitCode !== null ? r() : old.p.once('exit', r)));
+console.log(`✔ the app checked the update's signature and handed over (${((Date.now() - t) / 1000).toFixed(0)}s)`);
 for (let i = 0; i < 60 && !count(); i++) await sleep(1000);
 assert.ok(count(), 'the app opens again after an update');
+assert.ok(statSync(exe).ctimeMs > before, 'its files are new');
+server.close();
 // this one runs like a user's: with real settings, clipboard and dialogs
 const info = path.join(process.env.APPDATA, 'YTD', 'app.json');
 await sleep(8000);

@@ -11,12 +11,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { L } from '../core/lang.js';
 import { isNewer } from '../core/text.js';
-import { env, isWin } from './env.js';
+import { env, isTest, isWin } from './env.js';
 import { runProcess } from './run.js';
 import { Tools } from './tools.js';
 
 export const APP_REPO = 'eliyahillel/YTD-Windows';
-const PUBLIC_KEY = readFileSync(new URL('../../UPDATE_PUBLIC_KEY', import.meta.url), 'utf8').trim();
+const PUBLIC_KEY = (isTest && env.YTD_UPDATEKEY) || readFileSync(new URL('../../UPDATE_PUBLIC_KEY', import.meta.url), 'utf8').trim();
 const FEED = env.YTD_FEED || `https://github.com/${APP_REPO}/releases/latest/download/update.json`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -65,7 +65,10 @@ export class Updates {
         await Promise.all([this.#checkYtdlpOnLaunch(), this.checkApp()]);
     }
 
-    async #installed(file = Tools.find('yt-dlp')) { return file ? (await runProcess(file, ['--version'])).out.trim() : ''; }
+    async #installed(file = Tools.find('yt-dlp')) {
+        if (isTest && env.YTD_YTVERSION && file === (Tools.bundledYtdlp ?? file) && !Tools.updatedYtdlp) return env.YTD_YTVERSION;       // test hook: pretend the app's own is old
+        return file ? (await runProcess(file, ['--version'])).out.trim() : '';
+    }
 
     /// The latest release's tag, read from where GitHub redirects (no API quota).
     async #latestYtdlp() {
@@ -163,7 +166,8 @@ export class Updates {
     async #dropOld() {
         const own = Tools.bundledYtdlp, mine = own ? await this.#installed(own) : '';
         const [newest, ...old] = Tools.updatedVersions;
-        if (newest && mine && !isNewer(newest, mine)) old.push(newest);
+        // not needed any more, or not whole any more (an antivirus may have taken a part of it)
+        if (newest && ((mine && !isNewer(newest, mine)) || !await this.#installed(Tools.updatedYtdlp))) old.push(newest);
         for (const v of old) await rm(path.join(Tools.updatesDir, v), { recursive: true, force: true }).catch(() => {});
     }
 

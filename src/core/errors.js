@@ -2,7 +2,7 @@
 import { L } from './lang.js';
 
 /// offline · network · rateLimited · botCheck · auth · cookies · extraction · embed · convert · postprocess
-/// nameTooLong · folder · locked (another program holds the file) · diskFull · unavailable
+/// blocked (Windows or the antivirus won't let yt-dlp start) · nameTooLong · folder · locked (another program holds the file) · diskFull · unavailable
 /// Windows writes its own messages in the system's language, so its errors are matched by number.
 export function classify(rawErr, lastPP) {
     // yt-dlp's warnings (such as "some formats are DRM protected") say nothing about why it failed
@@ -11,6 +11,7 @@ export function classify(rawErr, lastPP) {
     const has = (...n) => n.some((x) => e.includes(x));
     const win = (...codes) => codes.some((c) => e.includes(`[winerror ${c}]`) || e.includes(`[errno ${c}]`) || e.includes(`error ${c}:`));
 
+    if (/^spawn .*(enoent|eacces|eperm|unknown)/m.test(e)) return 'blocked';
     if (has('no space left', 'errno 28', 'disk quota') || win(112, 39)) return 'diskFull';
     if (has('file name too long', 'errno 63', 'errno 36]') || win(206)) return 'nameTooLong';
     if (has('cookie') && has('could not find', 'failed to decrypt', 'cookies database', 'binarycookies', 'keyring',
@@ -82,6 +83,7 @@ export function friendlyError(err, f = null) {
         botCheck: () => L('יוטיוב חושד שזו הורדה אוטומטית וחוסם אותה. התחבר דרך הדפדפן, או נסה שוב מאוחר יותר.', 'YouTube suspects an automated download and is blocking it. Sign in through your browser, or try again later.'),
         auth: () => L('הסרטון דורש התחברות ליוטיוב. בחר דפדפן שמחובר ליוטיוב ונסה שוב.', "This video requires signing in to YouTube. Pick a browser that's signed in to YouTube and try again."),
         cookies: () => L('לא הצלחתי לקרוא את החשבון מהדפדפן. נסה דפדפן אחר, או התחבר מחדש בהגדרות.', "Couldn't read the account from the browser. Try another browser, or sign in again in Settings."),
+        blocked: () => L('Windows או האנטי-וירוס לא נתנו ל-yt-dlp לפעול. אשר את YTD באנטי-וירוס ונסה שוב.', "Windows or your antivirus didn't let yt-dlp run. Allow YTD in the antivirus and try again."),
         diskFull: () => L('אין מספיק מקום בדיסק. פנה מקום ולחץ על נסה שוב.', 'Not enough disk space. Free some space and press Try again.'),
         nameTooLong: () => L('שם הקובץ ארוך מדי', 'The file name is too long'),
         folder: () => L('אי אפשר לכתוב לתיקיית ההורדות. בחר תיקייה אחרת.', "Can't write to the downloads folder. Choose another folder."),

@@ -1,54 +1,9 @@
-// End-to-end check of the real app with real yt-dlp and ffmpeg, without touching the internet: a small web server here
-// plays the site. Each case runs in an app of its own, side by side. Run: node scripts/check-app.mjs [name…]
-import { execFileSync, spawn } from 'node:child_process';
-import { createServer } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+// End-to-end check of the real app with real yt-dlp and ffmpeg: everyday use. Run: node scripts/check-app.mjs [words…]
 import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { launch } from './drive.mjs';
-
-// on Windows the app's own ffmpeg does the checking too
-if (process.platform === 'win32') process.env.Path = path.resolve(import.meta.dirname, '../vendor/win-x64/bin') + ';' + process.env.Path;
-
-const tmp = mkdtempSync(path.join(os.tmpdir(), 'ytd-check-')), F = (n) => path.join(tmp, n);
-const ff = (...a) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...a]);
-ff('-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=30:d=20', '-f', 'lavfi', '-i', 'sine=440:d=20', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '30', '-c:a', 'aac', '-shortest', F('movie.mp4'));
-ff('-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=30:d=8', '-f', 'lavfi', '-i', 'sine=880:d=8', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-shortest', F('other.mp4'));
-const probe = (f) => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-show_format', '-show_chapters', '-of', 'json', f]));
-const seconds = (f) => Number(probe(f).format.duration);
-
-// a live stream: an endless list of short pieces, made while it is watched
-mkdirSync(F('live'));
-let maker = null;
-const goLive = async () => {
-    maker ??= spawn('ffmpeg', ['-v', 'quiet', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25', '-f', 'lavfi', '-i', 'sine=440', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac',
-        '-f', 'hls', '-hls_time', '1', '-hls_list_size', '6', '-hls_flags', 'delete_segments', F('live/live.m3u8')], { stdio: 'inherit' });
-    while (!existsSync(F('live/live2.ts'))) await new Promise((r) => setTimeout(r, 200));
-};
-let drops = 0;
-const server = createServer((q, r) => {
-    const u = new URL(q.url, 'http://x'), name = path.basename(u.pathname), f = F(name === 'flaky.mp4' || name === 'slow.mp4' ? 'movie.mp4' : name.startsWith('live') ? 'live/' + name : name);
-    if (!existsSync(f)) { r.writeHead(404); return r.end(); }
-    const data = readFileSync(f), m = /bytes=(\d+)-(\d*)/.exec(q.headers.range ?? ''), from = m ? +m[1] : 0, to = m?.[2] ? +m[2] : data.length - 1;
-    r.writeHead(m ? 206 : 200, { 'content-type': name.endsWith('.m3u8') ? 'application/vnd.apple.mpegurl' : name.endsWith('.ts') ? 'video/mp2t' : 'video/mp4', 'accept-ranges': 'bytes', 'content-length': to - from + 1, ...(m && { 'content-range': `bytes ${from}-${to}/${data.length}` }) });
-    if (q.method === 'HEAD') return r.end();
-    if (name === 'flaky.mp4' && drops++ < 40 && drops % 2) { r.write(data.subarray(from, from + 60_000)); return setTimeout(() => r.destroy(), 50); }
-    if (name === 'slow.mp4') { let i = from; const t = setInterval(() => { if (i > to || r.destroyed) { clearInterval(t); r.end(); return; } r.write(data.subarray(i, Math.min(i + 20_000, to + 1))); i += 20_000; }, 100); return; }
-    r.end(data.subarray(from, to + 1));
-});
-await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const site = `http://127.0.0.1:${server.address().port}/`;
-
-const get = async (a, name, before = async () => {}) => {
-    await a.act('url', site + name);
-    await a.until((s) => s.info && !s.fetching, 40_000);
-    await before();
-    await a.act('download');
-};
-const ended = (a, n = 1) => a.until((s) => s.jobs.length >= n && s.jobs.every((j) => ['done', 'failed', 'cancelled'].includes(j.state)), 90_000);
-const out = (a) => { const d = path.join(a.data, 'out'); return existsSync(d) ? readdirSync(d, { recursive: true }).map(String).sort() : []; };
-const at = (a, f) => path.join(a.data, 'out', f);
+import { F, at, ended, get, goLive, out, probe, runCases, seconds, site } from './site.mjs';
 
 const cases = {
     async 'video, then the same video again'(a) {
@@ -228,7 +183,7 @@ const cases = {
         await a.send({ do: 'leave' });                    // nothing running: it just closes
         await new Promise((r) => (a.p.exitCode !== null ? r() : a.p.once('exit', r)));
     },
-    async 'the first download says where files go'(a) {
+    'the first download says where files go': [() => ({ YTD_FOLDERNOTICE: '1', YTD_CHOOSE: F('chosen') }), async (a) => {
         await a.act('url', site + 'movie.mp4');
         await a.until((s) => s.info, 40_000);
         a.act('download');
@@ -237,7 +192,7 @@ const cases = {
         await a.act('answer', s.modal.id, 1);             // "Choose another folder…"
         s = await ended(a);
         assert.equal(path.dirname(s.jobs[0].output), F('chosen'));
-    },
+    }],
     async 'the DaVinci bridge'(a) {
         const dir = path.join(a.data, 'bridge'), outDir = path.join(a.data, 'פרויקט 1');
         const ask = (r) => writeFileSync(path.join(dir, 'jobs', r.id + '.json'), JSON.stringify(r)), st = (id) => { try { return JSON.parse(readFileSync(path.join(dir, 'status', id + '.json'), 'utf8')); } catch { return {}; } };
@@ -254,19 +209,4 @@ const cases = {
     },
 };
 
-const only = process.argv.slice(2), names = Object.keys(cases).filter((n) => !only.length || only.some((o) => n.includes(o)));
-let bad = 0;
-const todo = [...names];
-await Promise.all(Array.from({ length: 4 }, async () => {        // four apps at a time
-    for (let n; (n = todo.shift());) {
-        const t = Date.now();
-        let a;
-        try { a = await launch({ YTD_LANG: 'en', ...(n.startsWith('the first download') && { YTD_FOLDERNOTICE: '1', YTD_CHOOSE: F('chosen') }) }); await cases[n](a); console.log(`✔ ${n} (${((Date.now() - t) / 1000).toFixed(0)}s)`); } catch (e) { bad++; console.log(`✖ ${n}\n  ${String(e.message).split('\n').slice(0, 30).join('\n  ')}`); }
-        finally { await a?.quit().catch(() => {}); if (a) rmSync(a.data, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
-    }
-}));
-if (maker) { const e = new Promise((r) => maker.once('exit', r)); maker.kill('SIGKILL'); await e; }
-server.close();
-rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
-console.log(bad ? `${bad} failed` : 'all passed');
-process.exit(bad ? 1 : 0);
+await runCases(cases);

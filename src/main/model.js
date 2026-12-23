@@ -1,14 +1,14 @@
 // The app's state and everything the windows can ask for. The windows only draw `view()` and call `actions`.
 // `host` is what the outside world offers (dialogs, clipboard, shell, network); tests pass a stand-in.
-import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { L, Lang, resolveLang } from '../core/lang.js';
-import { fieldTime, formatTime, isListLink, isYouTube, looksLikeURL, normalizeLink, parseRange, parseTime } from '../core/text.js';
+import { asciiName, fieldTime, formatTime, isListLink, isYouTube, looksLikeURL, normalizeLink, parseRange, parseTime } from '../core/text.js';
 import { ffRecipes, ffStep, isYtdlpName, parseFFmpegArgs, parseYtdlpArgs, shellJoin, shellSplit, splitCommand, ytdlpExtra } from '../core/advanced.js';
 import { classify, friendlyError } from '../core/errors.js';
-import { newOptions } from '../core/options.js';
-import { channelTab, looksDegraded, playlistInfo, videoInfo } from '../core/info.js';
+import { newOptions, plainNames } from '../core/options.js';
+import { channelTab, looksDegraded, playlistInfo, sameVideoLink, videoInfo } from '../core/info.js';
 import { dataDir, env, isTest, isWin, shortHome } from './env.js';
 import { Tools } from './tools.js';
 import { killTree, runProcess, running } from './run.js';
@@ -36,7 +36,19 @@ const settable = ['language', 'appearance', 'soundOn', 'soundName', 'kind', 'max
 export function writeJSON(file, obj) {
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file + '.tmp', JSON.stringify(obj, null, 2));
-    renameSync(file + '.tmp', file);
+    // on Windows an antivirus reading the old file can hold it for a moment
+    for (let i = 0; ; i++) {
+        try { return renameSync(file + '.tmp', file); } catch (e) { if (i === 5) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 * (i + 1)); }
+    }
+}
+/// Reads a saved file; one that can't be understood is put aside (name.broken.json) rather than written over.
+function readSaved(file, fallback) {
+    let text;
+    try { text = readFileSync(file, 'utf8'); } catch { return fallback; }
+    try { return JSON.parse(text); } catch {
+        try { copyFileSync(file, file.replace(/\.json$/, '.broken.json')); } catch {}
+        return fallback;
+    }
 }
 
 export class Model {
@@ -77,9 +89,7 @@ export class Model {
     constructor(host, { appVersion, onChange }) {
         this.host = host;
         this.onChange = onChange;
-        let saved = {};
-        try { saved = JSON.parse(readFileSync(this.#settingsFile, 'utf8')); } catch {}
-        this.s = { ...DEFAULTS, ...saved };
+        this.s = { ...DEFAULTS, ...readSaved(this.#settingsFile, {}) };
         if (env.YTD_LANG) this.s.language = env.YTD_LANG;
         if (env.YTD_APPEARANCE) this.s.appearance = env.YTD_APPEARANCE;
         if (env.YTD_OUT) this.s.outputDir = env.YTD_OUT;
@@ -270,6 +280,7 @@ export class Model {
             return { args: [], file: null, error: e.message };
         }
     }
+    forgetAccount() { signin.forgetCookies(this.s.cookiesBrowser); }
     get firefoxProfile() {
         const p = this.s.firefoxProfile;
         return this.profiles.some((x) => x.id === p) ? p : (this.profiles[0]?.id ?? '');
@@ -341,7 +352,8 @@ export class Model {
             if (this.playlist !== pl) return;
             // the list's videos each have their own qualities, not those of the video the link pointed at
             const width = Math.max(2, String(n).length), options = { ...this.currentOptions(), maxH264: 1080, videoMax: null, subTracks: null };
-            this.enqueue(pl.entries.map((e, i) => Object.assign(new Job(e, structuredClone(options)), { folder: pl.folderName, index: i + 1, indexWidth: width })));
+            const folder = plainNames(options) ? asciiName(pl.title) || 'Playlist' : pl.folderName;
+            this.enqueue(pl.entries.map((e, i) => Object.assign(new Job(e, structuredClone(options)), { folder, index: i + 1, indexWidth: width })));
             return this.#clearInput();
         }
         if (!this.info) { this.pendingDownload = true; return this.changed(); }
@@ -391,7 +403,9 @@ export class Model {
             // a mistake in YTD itself must not leave the queue stuck
             job.note(`internal error: ${e.stack}`);
             Object.assign(job, { state: 'failed', progress: null, detail: L('תקלה פנימית ב-YTD. העתק את היומן ושלח למפתח.', 'An internal YTD error. Copy the log and send it to the developer.') });
+            this.bridge?.write(job);
             this.saveHistory();
+            this.report(job);
         }
         // be gentle with the site when going through a whole list
         if (job.folder && this.jobs.some((j) => j.state === 'queued' && !j.info.isLive)) await sleep(1500);
@@ -428,7 +442,8 @@ export class Model {
     // ---------- history ----------
 
     #loadHistory() {
-        try { this.jobs = JSON.parse(readFileSync(this.#historyFile, 'utf8')).map((h) => Job.fromHistory(h)); } catch {}
+        const list = readSaved(this.#historyFile, []);
+        this.jobs = (Array.isArray(list) ? list : []).flatMap((h) => { try { return [Job.fromHistory(h)]; } catch { return []; } });
     }
     saveHistory() {
         // every unfinished job plus the 400 newest finished ones
@@ -605,7 +620,7 @@ export class Model {
 
     view() {
         const { formatRows = [], ...info } = this.info ?? {}, s = this.s, pl = this.playlist;
-        const prev = this.info?.id ? this.jobs.filter((j) => j.state === 'done' && j.info.id === this.info.id) : [];
+        const prev = this.info ? this.jobs.filter((j) => j.state === 'done' && sameVideoLink(j.info, this.info)) : [];
         const { signedIn, windowBounds, whatsNewSeen, whatsNewPreviewed, lastUpdate, folderNoticeShown, ...settings } = s;
         return {
             hebrew: Lang.hebrew, rev: this.rev, url: this.url, settings, outputDir: shortHome(s.outputDir),

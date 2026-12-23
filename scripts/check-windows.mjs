@@ -39,6 +39,21 @@ for (const { id, name } of installedBrowsers().filter((b) => b.id !== 'firefox')
     return `read in ${((Date.now() - t) / 1000).toFixed(1)}s`;
 });
 
+// the real window, closed before anybody signed in (shown on a test machine only)
+if (win && process.env.CI) for (const { id, name } of installedBrowsers().filter((b) => b.id !== 'firefox')) await check(`the sign-in window of ${name}`, async () => {
+    const signin = await import('../src/main/signin.js');
+    process.env.YTD_SIGNINURL = 'about:blank';
+    let answer;
+    const closed = signin.openSignIn(id).then((ok) => { answer = ok; });
+    await sleep(6000);
+    assert.equal(answer, undefined, 'it stays open until the user closes it');
+    await assert.rejects(signin.signInCookies(id), /./, 'nothing is read while it is open');
+    signin.closeSignIn();
+    await Promise.race([closed, sleep(30_000)]);
+    assert.equal(answer, false, 'closed without signing in');
+    signin.signOut(id);
+});
+
 /// A live stream: an endless playlist of short pieces, made up as it goes.
 const live = path.join(data, 'live');
 await check('stopping a live recording leaves a whole file', async () => {

@@ -93,7 +93,7 @@ export class Job {
 
     toHistory() {
         const i = this.info, r = this.range;
-        return { videoID: i.id, url: i.url, title: i.title, uploader: i.uploader, thumbnail: i.thumbnail, subtitle: this.subtitle, detail: this.detail,
+        return { videoID: i.id, ...(i.idIsFileName && { idIsFileName: true }), url: i.url, title: i.title, uploader: i.uploader, thumbnail: i.thumbnail, subtitle: this.subtitle, detail: this.detail,
                  output: this.output, date: this.date.toISOString(), audio: this.opts.kind === 'audio',
                  pending: this.state === 'done' ? null : { opts: this.opts, hasRange: !!r, rangeStart: r?.[0] ?? 0, rangeEnd: r?.[1] ?? null,
                      rangeName: this.rangeName, nameTimes: this.nameTimes, folder: this.folder, index: this.index, indexWidth: this.indexWidth, duration: i.duration,
@@ -123,13 +123,15 @@ export class Job {
     get rangeFileLabel() {
         if (!this.range) return null;
         const name = (this.rangeName ?? '').replace(/[\/:\\?%*|"<>\[\]\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
-        // parts of a second count, or two short clips would get the same name
+        return name ? [...name].slice(0, 40).join('').trim() + (this.nameTimes ? ` ${this.timesLabel}` : '') : this.timesLabel;
+    }
+    /// "1.20-1.35". Parts of a second count, or two short clips would get the same name.
+    get timesLabel() {
         const t = (v) => (Number.isInteger(v) ? formatTime(v) : fieldTime(v)).replaceAll(':', '.');
-        const times = `${t(this.range[0])}-${this.range[1] != null ? t(this.range[1]) : 'end'}`;
-        return name ? [...name].slice(0, 40).join('').trim() + (this.nameTimes ? ` ${times}` : '') : times;
+        return `${t(this.range[0])}-${this.range[1] != null ? t(this.range[1]) : 'end'}`;
     }
 
-    get subtitle() { return this.savedSubtitle ?? [optionsSummary(this.opts), this.rangeName, this.rangeText].filter(Boolean).join(' · '); }
+    get subtitle() { return this.savedSubtitle ?? [optionsSummary(this.opts, this.info.isLive), this.rangeName, this.rangeText].filter(Boolean).join(' · '); }
 
     /// What a window needs to draw this row.
     view() {

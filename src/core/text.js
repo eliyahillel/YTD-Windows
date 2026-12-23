@@ -107,6 +107,9 @@ const youtubePages = new Set(['watch', 'playlist', 'shorts', 'live', 'feed', 're
 /// Links to lists can take minutes to read (a channel with thousands of videos).
 export const isListLink = (u) => /youtube\.com\/(@|channel\/|c\/|user\/|playlist)|\/videos$/.test(u);
 
+/// The part of a text that plain ASCII names can carry, with "_" for the rest ("" when nothing is left).
+export const asciiName = (s, max = 60) => String(s ?? '').normalize('NFKD').replace(/[^A-Za-z0-9.()-]+/g, '_').replace(/_{2,}/g, '_').slice(0, max).replace(/^[_.]+|[_.]+$/g, '');
+
 /// Characters Windows doesn't allow in a file or folder name, and names it reserves for devices.
 export function safeName(s, max = 80, fallback = 'Untitled') {
     let t = String(s ?? '').replace(/[\/:\\?%*|"<>\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();

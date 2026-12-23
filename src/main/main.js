@@ -1,6 +1,7 @@
 // The Electron side: windows, dialogs, notifications, the taskbar button, and the way in and out of the app.
 import { app, BrowserWindow, Menu, Notification, clipboard, dialog, ipcMain, nativeImage, nativeTheme, net, powerSaveBlocker, screen, shell } from 'electron';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { L, Lang } from '../core/lang.js';
@@ -81,6 +82,7 @@ ipcMain.on('ytd:drawn', (_e, d) => {
 
 // ---------- what the model asks of the outside world ----------
 
+const shown = new Set();
 const host = {
     fetch: (u, o) => net.fetch(u, o),
     isOnline: () => (env.YTD_OFFLINE ? !existsSync(env.YTD_OFFLINE) : net.isOnline()),
@@ -90,7 +92,7 @@ const host = {
     openPath: (p) => (isTest ? console.error('OPEN|' + p) : shell.openPath(p)),
     reveal: (p) => (isTest ? console.error('REVEAL|' + p) : shell.showItemInFolder(p)),
     openURL: (u) => (isTest ? console.error('URL|' + u) : shell.openExternal(u)),
-    trash: (p) => shell.trashItem(p),
+    trash: (p) => (isTest ? rm(p) : shell.trashItem(p)),            // a test's files don't belong in the user's recycle bin
     sounds, playSound, activity,
     async chooseFolder(from) {
         if (isTest) return env.YTD_CHOOSE || null;
@@ -101,6 +103,8 @@ const host = {
         if (m.s.soundOn) playSound(m.s.soundName);
         if (isTest || (alive() && win.isFocused())) return;
         const n = new Notification({ title, body, silent: true });
+        shown.add(n);                        // kept until it is gone, or a click on it could be lost
+        for (const e of ['click', 'close', 'failed']) n.on(e, () => shown.delete(n));
         n.on('click', showMain);
         n.show();
         if (alive()) win.flashFrame(true);

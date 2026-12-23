@@ -59,6 +59,11 @@ test('arguments', () => {
     eq(val(a, '-P'), m.s.outputDir);
 });
 
+test('plain names are plain all the way', () => {
+    const j = Object.assign(new Job(info, newOptions({ exactCut: true, extra: ['--restrict-filenames'] }), [60, 90]), { index: 3, rangeName: 'פתיחה Intro', nameSuffix: ' (2)' });
+    assert.match(val(buildArgs(m, j, { win: true }), '-o'), /\/03_%\(title\)\.\d+s_Intro_1\.00-1\.30_%\(ytd_tag\|video\)s_2\.%\(ext\)s$/);
+});
+
 test('whole paths stay under the Windows limit', () => {
     for (const len of [20, 60, 120, 150]) for (const extras of [false, true]) for (const range of [null, [3600, 7200]]) for (const shortName of [false, true]) {
         const dir = 'C:\\' + 'd'.repeat(len - 3), j = new Job(info, newOptions({ infoFile: extras, exactCut: !!range }), range);

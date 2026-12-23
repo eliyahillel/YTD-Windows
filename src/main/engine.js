@@ -5,11 +5,11 @@ import { mkdir, readFile, readdir, rename, rm, rmdir, stat, statfs, unlink, utim
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { L } from '../core/lang.js';
-import { fileSize, formatTime, isYouTube } from '../core/text.js';
+import { asciiName, fileSize, formatTime, isYouTube } from '../core/text.js';
 import { MTIME_FLAG, hebrewToo, shellJoin } from '../core/advanced.js';
 import { classify, friendlyError } from '../core/errors.js';
-import { changesLength, hasExtras, needsConversion, optionArgs, overriddenExtension, overridesFormat, wantsUploadDate } from '../core/options.js';
-import { formatsUnknown, videoInfo } from '../core/info.js';
+import { changesLength, extraArgs, hasExtras, needsConversion, optionArgs, overriddenExtension, overridesFormat, plainNames, wantsUploadDate } from '../core/options.js';
+import { formatsUnknown, sameVideoLink, videoInfo } from '../core/info.js';
 import { cutSrt } from '../core/srt.js';
 import { env, isWin, shortHome } from './env.js';
 import { Tools } from './tools.js';
@@ -40,9 +40,11 @@ export function titleField(job, dir, suffix, win = isWin) {
 export function buildArgs(m, job, { attempt = 1, cookies = [], hw = 'cpu', win = isWin } = {}) {
     const real = jobDir(m, job), esc = (s) => s.replaceAll('%', '%%');
     const dir = esc(real).replace(/[\\/]+$/, '');
-    const num = job.index != null ? String(job.index).padStart(Math.max(2, job.indexWidth), '0') + ' - ' : '';
-    const suffix = (job.rangeFileLabel ? ` [${job.rangeFileLabel}]` : '') ;
-    const title = titleField(job, real, suffix + job.nameSuffix, win);
+    // "Plain ASCII file names": no spaces, brackets or Hebrew in what YTD itself adds either
+    const plain = plainNames(job.opts), number = job.index != null ? String(job.index).padStart(Math.max(2, job.indexWidth), '0') : null;
+    const num = number ? number + (plain ? '_' : ' - ') : '', nameSuffix = plain ? job.nameSuffix.replace(/\D/g, '').replace(/^/, (_) => (job.nameSuffix ? '_' : '')) : job.nameSuffix;
+    const suffix = !job.range ? '' : plain ? `_${[asciiName(job.rangeName), job.timesLabel].filter(Boolean).join('_')}` : ` [${job.rangeFileLabel}]`;
+    const title = titleField(job, real, suffix + nameSuffix, win);
     const a = ['--ignore-config', '--encoding', 'utf-8', '--no-playlist', '--no-mtime', '-N', '4', '--newline', '--progress',
                // patience with a flaky connection, and never a silently damaged file
                '--socket-timeout', '30', '--retries', '10', '--fragment-retries', '15', '--retry-sleep', 'exp=1:20',
@@ -76,24 +78,24 @@ export function buildArgs(m, job, { attempt = 1, cookies = [], hw = 'cpu', win =
     }
     // File name ends with what was downloaded, e.g. "[1080p60 H264]" or "[MP3]"
     let tag;
-    if (overridesFormat(o)) tag = ' [%(height&{}p |)s%(format_id)s]';
-    else if (o.kind === 'audio') tag = ` [${o.audioFormat.toUpperCase()}]`;
+    if (overridesFormat(o)) tag = plain ? '_%(height&{}p_|)s%(format_id)s' : ' [%(height&{}p |)s%(format_id)s]';
+    else if (o.kind === 'audio') tag = plain ? `_${o.audioFormat.toUpperCase()}` : ` [${o.audioFormat.toUpperCase()}]`;
     else {
         // the codec that is really in the file (a site may not have the one that was asked for); a clip or a conversion
         // always comes out as H.264. What the site doesn't say is left out.
         a.push('--parse-metadata', 'video:%(vcodec)s:%(ytd_vc)s');
         for (const [from, to] of [['^(avc|h264).*$', 'H264'], ['^(hev|hvc|h265).*$', 'HEVC'], ['^vp0?9.*$', 'VP9'], ['^av0?1.*$', 'AV1'], ['^(NA|none)$', '']]) a.push('--replace-in-metadata', 'video:ytd_vc', from, to);
-        a.push('--parse-metadata', `video:%(height&{}p|)s%(fps&{\\:.0f}|)s ${o.exactCut || needsConversion(o) ? 'H264' : '%(ytd_vc|)s'}:^\\s*(?P<ytd_tag>\\S.*?)\\s*$`);
-        tag = '%(ytd_tag& [{}]|)s';
+        a.push('--parse-metadata', `video:%(height&{}p|)s%(fps&{\\:.0f}|)s ${o.exactCut || (needsConversion(o) && !job.info.isLive) ? 'H264' : '%(ytd_vc|)s'}:^\\s*(?P<ytd_tag>\\S.*?)\\s*$`);
+        tag = plain ? '_%(ytd_tag|video)s' : '%(ytd_tag& [{}]|)s';
     }
-    const name = title + esc(suffix) + tag + job.nameSuffix;
+    const name = title + esc(suffix) + tag + nameSuffix;
     if (hasExtras(o)) {                  // extras → everything in its own folder
-        a.push('-o', `${dir}/${num}${title}${esc(suffix)}${job.nameSuffix}/${name}.%(ext)s`);
+        a.push('-o', `${dir}/${num}${title}${esc(suffix)}${nameSuffix}/${name}.%(ext)s`);
     } else a.push('-o', `${dir}/${num}${name}.%(ext)s`);
-    const extra = hebrewToo((o.extra ?? []).filter((x) => x !== MTIME_FLAG && !(job.range && x === '--embed-chapters')));
+    const extra = hebrewToo(extraArgs(o, job.info.isLive).filter((x) => x !== MTIME_FLAG && !(job.range && x === '--embed-chapters')));
     if (extra.includes('--split-chapters') && !extra.some((x) => x.startsWith('chapter:'))) {
         const part = win ? title.replace(/\.(\d+)s$/, (_, n) => `.${Math.min(60, n)}s`) : title;
-        a.push('-o', `chapter:${dir}/${num}${part} - %(section_number)02d %(section_title).${win ? '50s' : '80B'}.%(ext)s`);
+        a.push('-o', `chapter:${dir}/${num}${part}${plain ? '_' : ' - '}%(section_number)02d${plain ? '_' : ' '}%(section_title).${win ? '50s' : '80B'}.%(ext)s`);
     }
     if (attempt === 1 && env.YTD_FAULT) {              // test hook: break the first attempt, to prove the recovery works
         a.push(...({ network: ['--proxy', 'http://127.0.0.1:9'], lowres: ['--extractor-args', 'youtube:player_client=mweb'],
@@ -265,8 +267,8 @@ function sameVideo(m, job, p) {
     let plain = p.source;
     try { plain = decodeURIComponent(p.source); } catch {}
     if (p.source) return ([link, url].some((l) => p.source.includes(l) || plain.includes(l)) || (isYouTube(url) && !!id && p.source.includes(id))) && (!job.range || fits);
-    const known = m.jobs.find((j) => j !== job && j.state === 'done' && j.output === job.output && j.info.id);
-    if (known && (isYouTube(url) ? known.info.id !== id : known.info.url !== url)) return false;
+    const known = m.jobs.find((j) => j !== job && j.state === 'done' && j.output === job.output);
+    if (known && !sameVideoLink(known.info, job.info)) return false;
     return fits;
 }
 
@@ -702,7 +704,7 @@ export async function runJob(m, job) {
         job.progress = null;
         let f = failure ?? 'extraction';
         job.note(`problem: ${f}`);
-        if (f === 'unavailable' || f === 'diskFull') return fail(m, job, friendlyError(lastError, f));
+        if (f === 'unavailable' || f === 'diskFull' || f === 'blocked') return fail(m, job, friendlyError(lastError, f));
         if (f === 'folder') { job.needsFolder = true; return fail(m, job, folderMessage(jobDir(m, job))); }
         if (f === 'nameTooLong') {
             if (!fix().shortName) { fix().shortName = true; continue; }
@@ -717,6 +719,7 @@ export async function runJob(m, job) {
         }
         if (f === 'auth') {
             if (cookiesActive(m, job)) {
+                m.forgetAccount();                 // the next try reads the account anew
                 const b = browserName(m.s.cookiesBrowser);
                 return fail(m, job, L(`החשבון שמחובר ב-${b} לא נותן גישה לסרטון הזה`, `The account signed in to ${b} doesn't have access to this video`));
             }

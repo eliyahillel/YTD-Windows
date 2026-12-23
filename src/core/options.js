@@ -37,20 +37,38 @@ export const overridesFormat = (o) => (o.extra || []).some((a, i, ex) => {
 export const changesLength = (o) => (o.extra || []).some((a) => ['--sponsorblock-remove', '--download-sections', '--remove-chapters',
     '--postprocessor-args', '--ppa', '--exec', '--use-postprocessor'].some((p) => a.startsWith(p)));
 
+/// The value given to one of these flags in Advanced ("--flag value" or "--flag=value"), or null.
+function extraValue(o, flag) {
+    const ex = o.extra || [], i = ex.findLastIndex((a) => a === flag || a.startsWith(flag + '='));
+    return i < 0 ? null : (ex[i] === flag ? ex[i + 1] ?? '' : ex[i].slice(flag.length + 1)).split('/')[0].toLowerCase() || null;
+}
+/// The parameters that join yt-dlp's command. With a conversion, "Merge into" has already decided its file type; given to
+/// yt-dlp as well, it would make the file look converted before it is.
+export function extraArgs(o, isLive = false) {
+    const ex = o.extra ?? [], out = [];
+    if (!needsConversion(o) || o.exactCut || isLive || overridesFormat(o)) return [...ex];
+    for (let i = 0; i < ex.length; i++) { if (ex[i] === '--merge-output-format') i++; else if (!ex[i].startsWith('--merge-output-format=')) out.push(ex[i]); }
+    return out;
+}
+/// The file type a conversion to H.264 ends in: the one chosen in "Merge into", when H.264 can live there.
+function convertedTo(o) {
+    const m = extraValue(o, '--merge-output-format');
+    return ['mkv', 'mov', 'mp4'].includes(m) ? m : 'mp4';
+}
+
 /// Output container overridden in Advanced, if any.
 export function overriddenExtension(o) {
-    const ex = o.extra || [];
-    for (const flag of ['--remux-video', '--recode-video', '--merge-output-format']) {
-        for (let i = 0; i < ex.length; i++) {
-            if (ex[i] === flag && i + 1 < ex.length) return ex[i + 1].split('/')[0].toLowerCase();
-            if (ex[i].startsWith(flag + '=')) return ex[i].slice(flag.length + 1).split('/')[0].toLowerCase();
-        }
-    }
+    const ex = o.extra || [], forced = extraValue(o, '--remux-video') ?? extraValue(o, '--recode-video'), merged = extraValue(o, '--merge-output-format');
+    if (forced) return forced;
+    if (merged) return needsConversion(o) && !o.exactCut ? convertedTo(o) : merged;
     // "-t mp3" and "-x --audio-format mp3" also decide the file's type
     const after = (...f) => { const i = ex.findIndex((a) => f.includes(flagName(a))); return i < 0 ? null : ex[i].includes('=') ? ex[i].split('=')[1] : ex[i + 1] ?? null; };
     const preset = { mp3: 'mp3', aac: 'm4a', mp4: 'mp4', mkv: 'mkv' }[after('-t', '--preset-alias') ?? ex.find((a) => /^-t\w/.test(a))?.slice(2)];
     return preset ?? (ex.some((a) => ['-x', '--extract-audio'].includes(a)) ? { aac: 'm4a', alac: 'm4a', vorbis: 'ogg' }[after('--audio-format')] ?? after('--audio-format') : null);
 }
+
+/// "Plain ASCII file names" applies to everything YTD adds to a name too.
+export const plainNames = (o) => (o.extra || []).includes('--restrict-filenames');
 
 export const hasExtras = (o) => o.subs || o.thumb || o.infoFile;
 export const wantsUploadDate = (o) => (o.extra || []).includes(MTIME_FLAG);
@@ -62,14 +80,15 @@ export function targetHeight(o) {
 }
 export const needsConversion = (o) => o.kind === 'video' && o.codec === 'h264' && (targetHeight(o) ?? Infinity) > o.maxH264;
 
-export function optionsSummary(o) {
+export function optionsSummary(o, isLive = false) {
     const p = [];
     if (o.kind === 'audio') p.push(o.audioFormat.toUpperCase());
     else {
         const t = targetHeight(o);
         p.push(t != null ? qualityLabel(t) : L('הטובה ביותר', 'Best'));
         if (o.exactCut && o.codec !== 'h264') p.push(L('H.264 (חיתוך מדויק)', 'H.264 (exact cut)'));
-        else p.push(needsConversion(o) ? L('H.264 (המרה)', 'H.264 (converted)') : codecTitle[o.codec]);
+        else if (!needsConversion(o)) p.push(codecTitle[o.codec]);
+        else if (!isLive) p.push(L('H.264 (המרה)', 'H.264 (converted)'));
     }
     if (o.subs) p.push(L('כתוביות', 'Subtitles'));
     if (o.thumb) p.push(L('תמונה', 'Thumbnail'));
@@ -92,14 +111,18 @@ export function optionArgs(o, { softwareEncode = false, isLive = false, hw = 'cp
         const convRes = o.maxHeight === 0 || o.maxHeight > 2160 ? 'res:2160' : res;      // H.264 encoding tops out at 4K
         // Live: MKV + MPEG-TS, so stopping or crashing never loses the recording over a missing MP4 moov atom
         const box = isLive ? 'mkv' : 'mp4';
-        if (o.codec === 'h264' && !needsConversion(o)) {
+        if (isLive && needsConversion(o)) {
+            // a recording is never converted: that would start when it is stopped and could take as long as the stream
+            a = ['-f', 'bv*+ba/b', '-S', `hdr:SDR,${res},vcodec:h264,acodec:m4a`, '--merge-output-format', box];
+        } else if (o.codec === 'h264' && !needsConversion(o)) {
             a = ['-f', 'bv*+ba/b', '-S', `hdr:SDR,vcodec:h264,${res},acodec:m4a`, '--merge-output-format', box];
-        } else if (o.codec === 'h264' && o.exactCut && !isLive) {
+        } else if (o.codec === 'h264' && o.exactCut) {
             // exact clips are already re-encoded to H.264 at the cut: no --recode-video, or it would be encoded twice
             a = ['-f', 'bv*+ba/b', '-S', `hdr:SDR,${convRes}`, '--merge-output-format', 'mp4'];
         } else if (o.codec === 'h264') {
-            const e = softwareEncode ? '-c:v libx264 -crf 17 -preset medium' : enc('h264', hw).join(' ');
-            a = ['-f', 'bv*+ba/b', '-S', `hdr:SDR,${convRes}`, '--merge-output-format', 'mkv', '--recode-video', box,
+            // yt-dlp converts only when the file type changes, so the picture and sound are first joined in another type
+            const to = convertedTo(o), e = softwareEncode ? '-c:v libx264 -crf 17 -preset medium' : enc('h264', hw).join(' ');
+            a = ['-f', 'bv*+ba/b', '-S', `hdr:SDR,${convRes}`, '--merge-output-format', to === 'mkv' ? 'mp4' : 'mkv', '--recode-video', to,
                  '--postprocessor-args', `VideoConvertor:${e} -pix_fmt yuv420p -c:a aac -b:a 320k`];
         } else {
             // Resolution first, then the chosen codec (falls back to the next best if the video lacks it)

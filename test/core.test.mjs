@@ -35,6 +35,7 @@ test('versions', () => {
 
 test('names Windows accepts', () => {
     eq(T.safeName('a/b:c*?"<>|d'), 'a b c d'); eq(T.safeName('CON'), '_CON'); eq(T.safeName('list. . '), 'list'); eq(T.safeName('???', 80, 'Playlist'), 'Playlist'); eq(T.safeName('חתונה: חלק א'), 'חתונה חלק א');
+    eq([T.asciiName('חתונה 2026: Day 1!'), T.asciiName('שלום'), T.asciiName('Café __ x')], ['2026_Day_1', '', 'Cafe_x']);
 });
 
 test('commands', () => {
@@ -65,6 +66,7 @@ test('what went wrong', () => {
         // Windows: by number, whatever language Windows speaks
         ['ERROR: unable to open for writing: [WinError 112] אין די מקום בדיסק', null, 'diskFull'], ["ERROR: [WinError 5] הגישה נדחתה: 'C:\\\\x'", null, 'folder'], ['ERROR: [WinError 32] הקובץ בשימוש', null, 'locked'],
         ['ERROR: [WinError 206] שם הקובץ ארוך מדי', null, 'nameTooLong'], ['ERROR: <urlopen error [Errno 11001] getaddrinfo failed>', null, 'offline'], ['ERROR: [WinError 10054] החיבור נסגר', null, 'network'], ["ERROR: unable to open for writing: [Errno 13] Permission denied: 'x'", null, 'folder'],
+        ['spawn C:\\x\\yt-dlp.exe EACCES', null, 'blocked'], ['spawn UNKNOWN', null, 'blocked'],
         // a warning isn't the reason
         ['WARNING: [youtube] x: Some formats are DRM protected\nERROR: The read operation timed out', null, 'network'], ['ERROR: [generic] Unable to download webpage: HTTP Error 404: Not Found', null, 'unavailable'],
     ]) eq(classify(err, pp), want, err);
@@ -80,11 +82,18 @@ test('video details', () => {
     const v = I.videoInfo(yt, 'u');
     eq([v.maxHeight, v.maxH264, v.codecMax, v.fps, v.formatRows.length], [2160, 1080, { h264: 1080, vp9: 2160, av1: 1440 }, 60, 4]);
     eq(I.originalCodec(v), 'vp9');
+    eq(I.videoInfo({ formats: [{ format_id: 'a', vcodec: 'none' }, { format_id: 'b' }, { format_id: 's', vcodec: 'none', acodec: 'none' }] }, 'u').formatRows.map((r) => [r.id, r.kind, r.acodec]), [['a', 'audio', ''], ['b', 'both', '']]);
     eq(I.expectedRes(v, 1080, true, false), 1080); eq(I.expectedRes(v, 0, false, true), 2160);
     // a channel's home page: tabs, each a list of its own
     const pl = I.playlistInfo({ _type: 'playlist', title: 'A/B', entries: [{ _type: 'playlist', title: 'Videos', url: 'https://y/videos', entries: [{ url: 'https://y/1', title: 'one' }] }, { _type: 'playlist', title: 'Shorts', url: 'https://y/shorts' }, { url: 'https://y/1', title: 'one' }, { url: 'https://y/2', title: '[Private video]' }] });
     eq(I.channelTab({ _type: 'playlist', entries: [{ _type: 'playlist', webpage_url: 'https://y/@T/shorts' }, { _type: 'playlist', webpage_url: 'https://y/@T/videos' }] }), 'https://y/@T/videos');
     eq(pl.entries.map((e) => e.title), ['one']); eq(pl.folderName, 'A B');
+});
+
+test('the same video?', () => {
+    const v = (url, id, x) => ({ url, id, ...x }), g = { idIsFileName: true };
+    for (const [a, b, yes] of [[v('https://youtu.be/a', 'a'), v('https://www.youtube.com/watch?v=a&t=5', 'a'), true], [v('https://youtu.be/a', 'a'), v('https://youtu.be/b', 'b'), false], [v('https://vimeo.com/1', '1'), v('https://other.com/1', '1'), false],
+        [v('https://x.com/a/movie.mp4', 'movie', g), v('https://x.com/b/movie.mp4', 'movie', g), false], [v('https://x.com/a.mp4', 'a', g), v('https://x.com/a.mp4', 'a', g), true], [v('u', null), v('w', null), false]]) eq(I.sameVideoLink(a, b), yes, a.url + ' ' + b.url);
 });
 
 test('options → arguments', () => {
@@ -93,11 +102,13 @@ test('options → arguments', () => {
     const full = { ...clip, exactCut: false };
     assert.ok(O.optionArgs(full, { hw: 'qsv' }).join(' ').includes('h264_qsv')); assert.ok(O.optionArgs(full, { hw: 'qsv', softwareEncode: true }).join(' ').includes('libx264 -crf 17'));
     const live = O.optionArgs(full, { isLive: true }).join(' ');
-    assert.ok(live.includes('--hls-use-mpegts') && live.includes('--remux-video mkv'));
+    assert.ok(live.includes('--hls-use-mpegts') && live.includes('--remux-video mkv') && !live.includes('--recode-video'), 'a recording is never converted');
     eq(I.pickSubTracks(['en', 'iw'], ['en', 'en-orig', 'iw']), ['iw', 'en']); eq(I.pickSubTracks(['en-GB'], ['en', 'iw']), ['iw', 'en-GB']); eq(I.pickSubTracks(['fr'], []), []);
     assert.ok(O.optionArgs(O.newOptions({ subs: true, subTracks: ['iw', 'en-GB'] })).includes('iw,en-GB,-live_chat')); assert.ok(O.optionArgs(O.newOptions({ subs: true })).some((a) => a.includes('iw')));
     eq(A.hebrewToo(['--sub-langs', 'he,en', '-r', '5M', '--sub-langs=he']), ['--sub-langs', 'he,iw,en', '-r', '5M', '--sub-langs=he,iw']);
-    for (const [extra, ext] of [[['--merge-output-format', 'mkv'], 'mkv'], [['--remux-video=mov'], 'mov'], [['-t', 'mp3'], 'mp3'], [['-tmp3'], 'mp3'], [['-t', 'sleep'], null], [['-x', '--audio-format', 'opus'], 'opus'], [null, null]]) eq(O.overriddenExtension(O.newOptions({ extra })), ext);
+    for (const [extra, ext] of [[['--merge-output-format', 'mkv'], 'mkv'], [['--remux-video=mov'], 'mov'], [['-t', 'mp3'], 'mp3'], [['-tmp3'], 'mp3'], [['-t', 'sleep'], null], [['--merge-output-format', 'webm', '--remux-video', 'mkv'], 'mkv'], [['-x', '--audio-format', 'opus'], 'opus'], [null, null]]) eq(O.overriddenExtension(O.newOptions({ extra })), ext);
+    // "Merge into" also decides where a converted video goes, when H.264 can live there
+    for (const [m, ext] of [['mkv', 'mkv'], ['webm', 'mp4']]) { const o = { ...full, extra: ['--merge-output-format', m] }, a = O.optionArgs(o); eq([O.overriddenExtension(o), a[a.indexOf('--recode-video') + 1]], [ext, ext]); assert.notEqual(a[a.indexOf('--merge-output-format') + 1], ext, 'or yt-dlp would skip the conversion'); eq(O.extraArgs(o), []); }
     for (const [t, yes] of [['-t mp3', 1], ['-tmp3', 1], ['--preset-alias=aac', 1], ['-f137+140', 1], ['--format=22', 1], ['-t sleep', 0], ['-r 5M', 0], ['--sub-langs en', 0]]) eq(O.overridesFormat(O.newOptions({ extra: A.parseYtdlpArgs(t).args })), !!yes, t);
 });
 
