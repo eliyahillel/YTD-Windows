@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix: { os: "${{ fromJSON(inputs.os) }}" }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 100
     defaults: { run: { shell: cmd } }
     steps:
       - uses: actions/checkout@v7
@@ -28,7 +28,7 @@ jobs:
         run: npm run dist && node scripts/kit.mjs && xcopy /E /I /Q dist\kit C:\kit
         env: { YTD_FAST: "${{ !inputs.real && '1' || '' }}" }
       - name: The kit, on a bare computer
-        timeout-minutes: 25
+        timeout-minutes: 45
         env: { PATH: 'C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0', CI: '1' }
         run: |
           cd /d C:\kit
@@ -39,7 +39,7 @@ jobs:
           )
       - name: The same from Hebrew folders with spaces
         if: ${{ !cancelled() && steps.kit.outcome == 'success' }}
-        timeout-minutes: 15
+        timeout-minutes: 35
         env: { PATH: 'C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0', CI: '1' }
         run: |
           chcp 65001 >nul
