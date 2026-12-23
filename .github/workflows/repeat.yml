@@ -1,0 +1,34 @@
+# The same checks many times over, to find what fails only now and then.
+# gh workflow run repeat.yml -f words="crash" -f times=8
+name: Repeat
+on:
+  workflow_dispatch:
+    inputs:
+      script: { description: Which checks, default: check-hard }
+      words: { description: 'Only cases with these words (one for each, no spaces inside)', default: crash }
+      times: { description: How many times, default: '8' }
+      os: { description: Machines (JSON list), default: '["windows-2022", "windows-2025"]' }
+permissions: { contents: read }
+jobs:
+  repeat:
+    strategy:
+      fail-fast: false
+      matrix: { os: "${{ fromJSON(inputs.os) }}" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - uses: actions/cache@v6
+        with: { path: vendor, key: "vendor-${{ hashFiles('scripts/vendor.mjs') }}" }
+      - run: npm run vendor
+      - name: Again and again
+        shell: bash
+        env: { SCRIPT: '${{ inputs.script }}', WORDS: '${{ inputs.words }}', TIMES: '${{ inputs.times }}' }
+        run: |
+          bad=0
+          for i in $(seq "$TIMES"); do echo "########## round $i"; node "scripts/$SCRIPT.mjs" $WORDS || bad=$((bad + 1)); done
+          echo "$bad of $TIMES rounds failed"
+          [ $bad = 0 ]

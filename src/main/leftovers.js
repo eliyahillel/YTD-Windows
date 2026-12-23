@@ -9,15 +9,29 @@ import { Tools } from './tools.js';
 
 const mark = path.join(localDir, 'running');
 
-const sys = (...p) => path.join(env.SystemRoot || 'C:\\Windows', 'System32', ...p);
-/// PowerShell, for what only Windows can tell: which programs run from YTD's own folders. `each`: what to do with them.
-async function ourPrograms(filter, each) {
+/// Runs PowerShell, for what only Windows can tell, with these at hand: `Ours $p` (does this program run from YTD's own
+/// folders?), `All` (every process now) and `Left $p` (one of ours that nobody waits for any more). Resolves with its lines.
+/// Windows gives a number that was used before to new processes, so a "parent" younger than its child isn't one.
+async function askWindows(script) {
     const dirs = [...new Set([...['yt-dlp', 'ffmpeg'].map((n) => Tools.find(n)).filter(Boolean).map((f) => path.dirname(f)), Tools.updatesDir, Tools.bundledDir])];
     const list = dirs.map((d) => `'${(d + path.sep).replaceAll("'", "''")}'`).join(',');
-    const script = `$dirs = @(${list}); $all = @(Get-CimInstance Win32_Process); $ids = @($all | ForEach-Object { $_.ProcessId });
-$all | Where-Object { $p = $_; $p.ExecutablePath -and ($dirs | Where-Object { $p.ExecutablePath.StartsWith($_, 'OrdinalIgnoreCase') }) ${filter} } |
-ForEach-Object { ${each}; $_.Name }`;
-    const r = await runProcess(sys('WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')]);
+    const full = `$dirs = @(${list}); $by = @{}
+function All { $script:by = @{}; $a = @(Get-CimInstance Win32_Process); foreach ($p in $a) { $script:by[[int64]$p.ProcessId] = $p }; $a }
+function Ours($p) { if ($p.ExecutablePath) { foreach ($d in $dirs) { if ($p.ExecutablePath.StartsWith($d, 'OrdinalIgnoreCase')) { return $true } } }; $false }
+function Left($p) {
+    if (-not (Ours $p)) { return $false }
+    for ($i = 0; $i -lt 20; $i++) {
+        $q = $by[[int64]$p.ParentProcessId]
+        if (-not $q -or $q.CreationDate -gt $p.CreationDate) { return $true }
+        if (-not (Ours $q)) { return $false }
+        $p = $q
+    }
+    $false
+}
+${script}`;
+    const ps = path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const r = await runProcess(ps, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(full, 'utf16le').toString('base64')]);
+    if (r.status !== 0) console.error('PowerShell:', r.err.slice(0, 500));
     return r.out.split('\n').map((l) => l.trim()).filter(Boolean);
 }
 
@@ -26,8 +40,15 @@ export async function stopLeftovers() {
     const unclean = existsSync(mark);
     try { mkdirSync(localDir, { recursive: true }); writeFileSync(mark, String(process.pid)); } catch {}
     if (!unclean || !isWin) return;
-    // (the panel in DaVinci also runs this ffmpeg; its parent is alive, so it is left alone)
-    const names = await ourPrograms('-and ($ids -notcontains $p.ParentProcessId)', `& '${sys('taskkill.exe')}' /PID $_.ProcessId /T /F | Out-Null`);
+    // The panel in DaVinci also runs this ffmpeg; DaVinci is alive, so it is left alone. Looks again until nothing is found:
+    // when yt-dlp ends by itself in the middle of this, the ffmpeg it started stays.
+    const names = await askWindows(`for ($n = 0; $n -lt 6; $n++) {
+    $found = @(All | Where-Object { Left $_ })
+    if (-not $found.Count) { break }
+    foreach ($p in $found) { $p.Name; Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+    Wait-Process -Id @($found | ForEach-Object { $_.ProcessId }) -Timeout 10 -ErrorAction SilentlyContinue
+}
+exit 0`);
     if (names.length) console.error('stopped what the last run left behind:', names.join(', '));
 }
 /// An update replaces YTD's folder, which Windows refuses while a program in it runs: the panel in DaVinci may be looking
@@ -35,7 +56,7 @@ export async function stopLeftovers() {
 export async function toolsFree(minutes = 5) {
     if (!isWin) return true;
     for (const end = Date.now() + minutes * 60e3; ;) {
-        if (!(await ourPrograms('', '')).length) return true;
+        if (!(await askWindows('foreach ($p in All) { if (Ours $p) { $p.Name } }; exit 0')).length) return true;
         if (Date.now() > end) return false;
         await new Promise((r) => setTimeout(r, 3000));
     }

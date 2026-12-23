@@ -283,7 +283,7 @@ const cases = {
             await sleep(4000);
             await b.act('cancel', state(s).id);
             s = await ended(b);
-            assert.ok(state(s).state === 'done' && seconds(state(s).output) > 2, story(state(s)));
+            assert.ok(state(s).state === 'done' && seconds(state(s).output) > 2, story(state(s)) + '\n' + b.errors.join('\n'));
             const rescued = out(a).find((f) => f.endsWith('.ts'));
             assert.ok(rescued && seconds(at(a, rescued)) > 2, out(a).join('\n') + '\n' + story(state(s)) + '\n' + b.errors.slice(0, 5).join('\n'));
             if (process.platform === 'win32') assert.ok(b.errors.some((l) => l.includes('left behind')), b.errors.slice(0, 5).join('\n'));

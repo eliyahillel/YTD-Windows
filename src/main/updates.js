@@ -120,7 +120,7 @@ export class Updates {
     }
 
     update() {
-        this.#task ??= this.#perform().catch(() => {}).finally(() => { this.#task = null; this.#set({ updating: false }); });
+        this.#task ??= this.#perform().catch((e) => console.error('yt-dlp update:', e.message)).finally(() => { this.#task = null; this.#set({ updating: false }); });
         return this.#task;
     }
     async #perform() {
@@ -169,9 +169,10 @@ export class Updates {
             await rm(path.join(stage, 'dl.zip'), { force: true });
             // the first run of new files is slow (the antivirus reads them), so do it here and not in the next download
             const v = u.status === 0 ? await runProcess(path.join(stage, exe), ['--version']) : u;
-            if (v.status !== 0 || !v.out.trim()) throw new Error('unpack');
+            if (v.status !== 0 || !v.out.trim()) throw new Error(`unpacking failed (${v.status}): ${v.err.slice(-300)}`);
             await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
-            await rename(stage, dir);
+            // an antivirus may still be reading the new files, and Windows won't move a folder with an open file in it
+            for (let i = 0; ; i++) try { await rename(stage, dir); break; } catch (e) { if (i === 8) throw e; await sleep(500 * (i + 1)); }
         } finally { await rm(stage, { recursive: true, force: true, maxRetries: 3 }).catch(() => {}); }
     }
     /// On launch, when nothing uses them yet: removes every downloaded yt-dlp but the newest, and that one too once the
