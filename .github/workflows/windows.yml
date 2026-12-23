@@ -24,6 +24,9 @@ jobs:
       - run: node scripts/check-app.mjs
         if: always()
         timeout-minutes: 6
+      - run: node scripts/check-panel.mjs panel.png
+        if: always()
+        timeout-minutes: 3
   installer:
     runs-on: windows-latest
     timeout-minutes: 15

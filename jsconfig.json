@@ -1,0 +1,2 @@
+{ "compilerOptions": { "checkJs": true, "allowJs": true, "noEmit": true, "target": "esnext", "module": "nodenext", "moduleResolution": "nodenext", "strict": false, "skipLibCheck": true, "types": ["node"], "lib": ["esnext", "dom", "dom.iterable"] },
+  "include": ["src/main/*.js", "src/core/*.js"] }

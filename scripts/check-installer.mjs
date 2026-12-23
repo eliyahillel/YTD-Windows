@@ -1,7 +1,7 @@
 // Installs dist/YTD-Setup.exe on this Windows, runs the installed app, updates it in place, removes it. For test machines only.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { launch } from './drive.mjs';
 
@@ -28,7 +28,19 @@ t = Date.now();
 execFileSync(setup, ['--updated', '/S', '--force-run'], { stdio: 'inherit' });
 for (let i = 0; i < 60 && !count(); i++) await sleep(1000);
 assert.ok(count(), 'the app opens again after an update');
+// this one runs like a user's: with real settings, clipboard and dialogs
+const info = path.join(process.env.APPDATA, 'YTD', 'app.json');
+await sleep(8000);
+const title = () => execFileSync('tasklist', ['/V', '/FI', 'IMAGENAME eq YTD.exe', '/FO', 'CSV', '/NH']).toString();
+assert.ok(count() && existsSync(info), 'still open after a few seconds');
+assert.ok(/"YTD"/.test(title()) && !/error/i.test(title()), title());
 console.log(`✔ an update in place reopens the app (${((Date.now() - t) / 1000).toFixed(0)}s)`);
+const pid = JSON.parse(readFileSync(info, 'utf8')).pid;
+spawn(exe, ['--background'], { detached: true, stdio: 'ignore' }).unref();
+await sleep(5000);
+assert.equal(JSON.parse(readFileSync(info, 'utf8')).pid, pid, 'a second start hands over to the first');
+process.kill(pid, 0);
+console.log('✔ starting it again in the background keeps one copy');
 execFileSync('taskkill', ['/IM', 'YTD.exe', '/F', '/T'], { stdio: 'ignore' });
 await sleep(1500);
 execFileSync(path.join(path.dirname(exe), 'Uninstall YTD.exe'), ['/S'], { stdio: 'inherit' });

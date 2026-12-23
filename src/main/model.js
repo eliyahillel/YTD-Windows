@@ -130,14 +130,14 @@ export class Model {
         this.#scheduleFetch();
     }
 
-    checkClipboard() {
-        const t = this.host.readClipboard().trim();
-        if (t === this.#lastClip) return;
+    async checkClipboard() {
+        const t = (await this.host.readClipboard().catch(() => '')).trim();
+        if (!t || t === this.#lastClip) return;
         this.#lastClip = t;
         if (looksLikeURL(t) && !this.url.trim()) this.setUrl(t);
     }
     /// Text YTD itself puts on the clipboard is not offered back as a link.
-    copy(text) { this.host.writeClipboard(text); this.#lastClip = text.trim(); }
+    copy(text) { this.#lastClip = text.trim(); return this.host.writeClipboard(text); }
 
     #scheduleFetch() {
         const id = ++this.#fetchId;
@@ -506,7 +506,6 @@ export class Model {
 
     actions = {
         url: (t) => this.setUrl(String(t), true),
-        paste: () => this.setUrl(this.host.readClipboard().trim()),
         drop: (t) => { const l = normalizeLink(t); if (l) this.setUrl(l); },
         download: () => this.startDownload(),
         refetch: () => this.#scheduleFetch(),

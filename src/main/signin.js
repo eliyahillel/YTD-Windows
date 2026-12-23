@@ -57,10 +57,26 @@ export function signOut(b) {
 
 async function readCookies(b) {
     if (running(window_)) throw new Error(L('חלון ההתחברות עדיין פתוח. סגור אותו כשסיימת.', 'The sign-in window is still open. Close it when you are done.'));
+    const { cookies: all } = await ask(b, 'Storage.getCookies');
+    const cookies = all.filter((c) => isYouTubeHost(c.domain)).map((c) => ({ host: c.domain, name: c.name, value: c.value, path: c.path,
+        secure: c.secure, httpOnly: c.httpOnly, expires: c.expires > 0 ? c.expires : 0 }));
+    cache.set(b, { cookies, at: Date.now() });
+    return cookies;
+}
+
+let queue = Promise.resolve();              // one at a time: a profile can't be open twice
+/// Opens the browser with YTD's profile, invisibly, asks it one thing, and closes it.
+export function ask(b, method, params = {}) {
+    const r = queue.then(() => askNow(b, method, params));
+    queue = r.catch(() => {});
+    return r;
+}
+async function askNow(b, method, params) {
     const p = spawn(browserExe(b), [...base(b), '--headless=new', '--remote-debugging-pipe', '--disable-extensions', 'about:blank'],
                     { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true });
+    const send = (m) => p.stdio[3].write(JSON.stringify(m) + '\0');
     try {
-        const reply = await new Promise((resolve, reject) => {
+        return await new Promise((resolve, reject) => {
             let buf = '';
             const timer = setTimeout(() => reject(new Error(L('הדפדפן לא ענה', "The browser didn't answer"))), 25e3);
             const done = (fn, v) => { clearTimeout(timer); fn(v); };
@@ -77,16 +93,13 @@ async function readCookies(b) {
                 }
             });
             for (const i of [3, 4]) p.stdio[i].on('error', () => {});
-            p.stdio[3].write(JSON.stringify({ id: 1, method: 'Storage.getCookies', params: {} }) + '\0');
+            send({ id: 1, method, params });
         });
-        const cookies = reply.cookies.filter((c) => isYouTubeHost(c.domain)).map((c) => ({ host: c.domain, name: c.name, value: c.value, path: c.path,
-            secure: c.secure, httpOnly: c.httpOnly, expires: c.expires > 0 ? c.expires : 0 }));
-        cache.set(b, { cookies, at: Date.now() });
-        return cookies;
     } finally {
-        // let it close by itself, so the profile stays whole; insist only if it hangs
-        try { p.stdio[3].write(JSON.stringify({ id: 2, method: 'Browser.close' }) + '\0'); } catch {}
-        await Promise.race([new Promise((r) => (running(p) ? p.on('close', r) : r())), new Promise((r) => setTimeout(r, 6000))]);
+        // let it close by itself, so the profile is written whole; insist only if it hangs
+        const closed = new Promise((r) => (running(p) ? p.once('close', r) : r()));
+        try { send({ id: 2, method: 'Browser.close' }); } catch {}
+        await Promise.race([closed, new Promise((r) => setTimeout(r, 6000))]);
         killTree(p);
     }
 }

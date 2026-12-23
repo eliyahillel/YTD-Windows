@@ -10,15 +10,17 @@
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.mjs\"",
     "vendor": "node scripts/vendor.mjs",
     "icons": "node scripts/icons.mjs",
     "dist": "node scripts/dist.mjs"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
-    "lucide-static": "^1.96.0"
+    "lucide-static": "^1.96.0",
+    "typescript": "^7.1.2"
   },
   "dependencies": {
     "htm": "^3.1.1",

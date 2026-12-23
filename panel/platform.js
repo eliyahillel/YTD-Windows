@@ -26,6 +26,7 @@ const ffmpegPath = () => { const f = appInfo().ffmpeg; return f && fs.existsSync
 /// Starts YTD minimized. When it is already open, the new copy hands over to it and closes, so this is always safe.
 function launchYTD() {
     const { exe, args = [] } = appInfo();
+    if (process.env.YTD_TEST) return Promise.resolve(!!exe);      // test runs start the app themselves
     if (!exe) return Promise.resolve(false);
     return new Promise((res) => {
         const env = { ...process.env };

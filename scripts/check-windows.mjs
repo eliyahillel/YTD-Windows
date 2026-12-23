@@ -25,6 +25,20 @@ await check('the tools are found and run', async () => {
 await check('fast encoder', detectEncoder);
 await check('browsers', async () => installedBrowsers().map((b) => `${b.name}: ${browserExe(b.id)}`).join(' · '));
 
+/// Signing in through Chrome or Edge, with a made-up account: the cookies are put into YTD's own profile, the way a
+/// sign-in would leave them, and must come back out of a browser that was closed and opened again. Nothing is shown.
+for (const { id, name } of installedBrowsers().filter((b) => b.id !== 'firefox')) await check(`the account from ${name}`, async () => {
+    const signin = await import('../src/main/signin.js');
+    await assert.rejects(signin.signInCookies(id), /signed in|התחברת/);
+    const c = (domain, n, value) => ({ name: n, value, domain, path: '/', secure: true, httpOnly: true, expires: Date.now() / 1000 + 86400 * 300 });
+    await signin.ask(id, 'Storage.setCookies', { cookies: [c('.youtube.com', 'LOGIN_INFO', 'made-up'), c('.google.com', 'SAPISID', 'made-up-2'), c('mail.google.com', 'AT', 'private')] });
+    const t = Date.now(), got = await signin.signInCookies(id);
+    assert.deepEqual(got.map((x) => `${x.host} ${x.name}=${x.value}`).sort(), ['.google.com SAPISID=made-up-2', '.youtube.com LOGIN_INFO=made-up']);
+    signin.signOut(id);
+    assert.ok(!signin.hasProfile(id));
+    return `read in ${((Date.now() - t) / 1000).toFixed(1)}s`;
+});
+
 /// A live stream: an endless playlist of short pieces, made up as it goes.
 const live = path.join(data, 'live');
 await check('stopping a live recording leaves a whole file', async () => {

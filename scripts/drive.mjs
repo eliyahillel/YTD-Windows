@@ -25,7 +25,7 @@ export async function launch(env = {}, exe = null) {
         const sock = await Promise.race([wire, gone, slow('starting', 45_000)]);
         const next = () => new Promise((res) => waiting.push(res)), ready = next();
         sock.on('error', () => {});
-        createInterface({ input: sock }).on('line', (l) => waiting.shift()?.(JSON.parse(l)));
+        createInterface({ input: sock }).on('error', () => {}).on('line', (l) => waiting.shift()?.(JSON.parse(l)));
         const send = async (step) => {
             const n = next();
             sock.write(JSON.stringify(step) + '\n');

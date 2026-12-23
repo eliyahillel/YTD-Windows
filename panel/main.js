@@ -745,8 +745,8 @@ function dragIcon() {
 
 function looksLikeLink(t) { return /^https?:\/\/\S+$/i.test((t || '').trim()); }
 /// A link on the clipboard that the panel hasn't offered yet.
-function freshLink() {
-    const t = clipboard.readText().trim();
+async function freshLink() {
+    const t = (await clipboard.readText()).trim();             // newer versions of Electron answer later, older ones at once
     if (!looksLikeLink(t) || t === lastClipboard) return null;
     lastClipboard = t;
     return t;
@@ -762,7 +762,7 @@ function createWindow() {
     win.setMenu(null);
     win.on('close', () => app.quit());
     // a link copied elsewhere fills in when you come back to the panel
-    win.on('focus', () => { const t = freshLink(); if (t) win.webContents.send('ytd:clipboard', t); });
+    win.on('focus', async () => { const t = await freshLink(); if (t && !win.isDestroyed()) win.webContents.send('ytd:clipboard', t); });
     win.loadFile('index.html');
 }
 
@@ -770,7 +770,7 @@ app.whenReady().then(() => {
     app.setAppUserModelId?.('com.eliyahillel.ytd.panel');      // a taskbar button of its own, with the YTDavinci icon
     restoredRows = loadPending();
     // the page asks for these once it is ready (the window's first focus comes before that)
-    ipcMain.handle('ytd:init', () => ({ hebrew: hebrew(), settings: settings(), pending: restoredRows, link: freshLink() }));
+    ipcMain.handle('ytd:init', async () => ({ hebrew: hebrew(), settings: settings(), pending: restoredRows, link: await freshLink().catch(() => null) }));
     ipcMain.handle('ytd:context', () => context().catch(() => ({ ok: false })));
     ipcMain.handle('ytd:download', download);
     ipcMain.handle('ytd:cancel', (_e, id) => {
