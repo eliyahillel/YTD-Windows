@@ -19,7 +19,11 @@ export function run({ m, win, settingsWin, openSettings, leave, writeFileSync })
         leave: () => { leave(); },
         size: (s) => target(s).setContentSize(s.w, s.h),
         js: (s) => target(s).webContents.executeJavaScript(s.code, true),
-        shot: async (s) => { writeFileSync(s.file, (await target(s).webContents.capturePage()).toPNG()); return s.file; },
+        shot: async (s) => {
+            for (let i = 0; ; i++) {                // on a busy machine the picture sometimes isn't ready (UnknownVizError)
+                try { writeFileSync(s.file, (await target(s).webContents.capturePage()).toPNG()); return s.file; } catch (e) { if (i === 5) throw e; await new Promise((r) => setTimeout(r, 500)); }
+            }
+        },
         state: () => ({ ...m.view(), jobs: m.jobs.map((j) => ({ ...j.view(), log: j.log })) }),
         /// What this computer has, seen from inside the app. Reads only; every encoder is tried on a made-up picture.
         report: async () => {

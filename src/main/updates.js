@@ -164,7 +164,8 @@ export class Updates {
         try {
             await writeFile(path.join(stage, 'dl.zip'), zip);
             const tar = isWin ? path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : '/usr/bin/tar';     // both read zip files
-            const u = await runProcess(tar, ['-xf', path.join(stage, 'dl.zip'), '-C', stage]);
+            // (Windows' tar can't read paths with letters outside the system's own code page, such as a Hebrew user name: only names here)
+            const u = await runProcess(tar, ['-xf', 'dl.zip'], { cwd: stage });
             await rm(path.join(stage, 'dl.zip'), { force: true });
             // the first run of new files is slow (the antivirus reads them), so do it here and not in the next download
             const v = u.status === 0 ? await runProcess(path.join(stage, exe), ['--version']) : u;

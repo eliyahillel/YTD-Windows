@@ -43,11 +43,13 @@ jobs:
         run: |
           chcp 65001 >nul
           mkdir "C:\שם משתמש\זמני"
-          xcopy /E /I /Q "%LOCALAPPDATA%\Programs\ytd" "C:\שם משתמש\תוכנות שלי\ytd"
           xcopy /E /I /Q C:\kit\scripts "C:\שם משתמש\ערכה\scripts"
           copy C:\kit\run.cmd "C:\שם משתמש\ערכה\run.cmd"
           set "TEMP=C:\שם משתמש\זמני"
           set "TMP=C:\שם משתמש\זמני"
           set "YTD_EXE=C:\שם משתמש\תוכנות שלי\ytd\YTD.exe"
+          rem the installer itself, unpacking from and into such folders (/D takes no quotes)
+          start /wait "" C:\kit\YTD-Setup.exe /S /D=C:\שם משתמש\תוכנות שלי\ytd
+          if not exist "%YTD_EXE%" (echo NOT INSTALLED into the Hebrew folder & dir /s /b "C:\שם משתמש" & exit /b 1)
           cd /d "C:\שם משתמש\ערכה"
           call run.cmd
