@@ -1,6 +1,6 @@
 // YTD panel for DaVinci Resolve Studio (a Workflow Integration plugin).
 // The YTD app does the downloading; this panel asks it for a download through files in
-// ~/Library/Application Support/YTD/bridge, then imports the finished file into the open project:
+// %APPDATA%\YTD\bridge, then imports the finished file into the open project:
 // a "YTD" bin (optionally one sub-bin per video or channel), clip metadata, chapter markers,
 // In/Out on the clip, and optionally onto the timeline.
 
@@ -8,13 +8,12 @@ const { app, BrowserWindow, ipcMain, dialog, clipboard, shell, nativeImage } = r
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { execFile, execFileSync } = require('child_process');
+const { SUPPORT, appLanguage, ffmpegPath, launchYTD, samePath, isRoot, safeFolder, execFile } = require('./platform.js');
 const WorkflowIntegration = require('./WorkflowIntegration.node');
 const { suggestFolders } = require('./suggest.js');
 const { tcToFrames, prettyDate, srtTime, parseSrt, indexKey, legacyKey, keyFields, clipFrames, ratesFit, subtitleFiles } = require('./helpers.js');
 
 const PLUGIN_ID = 'com.eliyahillel.ytd';
-const SUPPORT = path.join(os.homedir(), 'Library/Application Support/YTD');
 const BRIDGE = path.join(SUPPORT, 'bridge');
 const SETTINGS_FILE = path.join(SUPPORT, 'davinci-panel.json');
 const INDEX_FILE = path.join(SUPPORT, 'davinci-index.json');
@@ -54,8 +53,7 @@ function hebrew() {
     return langCache.he;
 }
 function readLanguage() {
-    let lang = 'system';
-    try { lang = execFileSync('/usr/bin/defaults', ['read', 'local.ytdownloader', 'language']).toString().trim(); } catch {}
+    const lang = appLanguage();
     if (lang === 'he') return true;
     if (lang === 'en') return false;
     return (app.getPreferredSystemLanguages?.()[0] || app.getLocale() || '').startsWith('he');
@@ -105,8 +103,7 @@ async function context() {
 }
 
 function defaultFolder(project) {
-    const safe = (project || 'Project').replace(/[\/:]/g, '-');
-    return path.join(os.homedir(), 'Downloads/YTD/DaVinci', safe);
+    return path.join(os.homedir(), 'Downloads', 'YTD', 'DaVinci', safeFolder(project));
 }
 
 async function existingSub(parent, name) {
@@ -122,7 +119,7 @@ async function subFolder(mp, parent, name) {
 /// A clip already in the YTD bin tree that points at this file.
 async function findClip(folder, file) {
     for (const c of (await folder.GetClipList()) || []) {
-        if ((await c.GetClipProperty('File Path')) === file) return c;
+        if (samePath(await c.GetClipProperty('File Path'), file)) return c;
     }
     for (const f of (await folder.GetSubFolderList()) || []) {
         const c = await findClip(f, file);
@@ -169,11 +166,6 @@ async function resolveCuts(p, mp, clip, srcStart, srcEnd, say, L) {
 /// The alternative to DaVinci's detection: ffmpeg's scene score, set sensitive (owner: rather a few cuts too many
 /// than one too few). Same input and output as resolveCuts. Runs in the background, nothing in Resolve changes.
 const SCENE_THRESHOLD = 0.2;
-function ffmpegPath() {
-    // the standalone YTD carries its own ffmpeg; otherwise Homebrew's
-    return ['/Applications/YTD.app/Contents/Resources/bin/ffmpeg', path.join(os.homedir(), 'Applications/YTD.app/Contents/Resources/bin/ffmpeg'),
-            '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'].find((f) => fs.existsSync(f));
-}
 function ffmpegCuts(file, fps, srcStart, srcEnd, L) {
     const ff = ffmpegPath();
     if (!ff) return Promise.resolve({ error: L('ffmpeg לא נמצא', 'ffmpeg was not found') });
@@ -472,16 +464,6 @@ async function importIntoProject(st, req, say = () => {}) {
 
 // ---------- the bridge to the YTD app ----------
 
-/// Opens YTD in the background: the copy this panel came from (there may be another, older one on the Mac),
-/// or whichever macOS knows if that one is gone.
-function launchYTD() {
-    const open = (args) => new Promise((res) => execFile('/usr/bin/open', ['-g', ...args], (err) => res(!err)));
-    let own = '';
-    try { own = fs.readFileSync(path.join(__dirname, 'ytd-app-path'), 'utf8').trim(); } catch {}
-    const any = () => open(['-b', 'local.ytdownloader']);
-    return own && fs.existsSync(own) ? open(['-a', own]).then((ok) => ok || any()) : any();
-}
-
 function sendToYTD(obj) {
     const dir = path.join(BRIDGE, 'jobs');
     fs.mkdirSync(dir, { recursive: true });
@@ -539,7 +521,7 @@ async function download(_e, req) {
         active.set(id, Object.assign(entry, { cached: prev }));
         return { ok: true, id };
     }
-    if (!(await launchYTD())) return { ok: false, error: L('YTD לא מותקן במחשב', "YTD isn't installed on this Mac") };
+    if (!(await launchYTD())) return { ok: false, error: L('YTD לא מותקן במחשב', "YTD isn't installed on this computer") };
     try {
         sendToYTD({ id, url: req.url, kind: req.kind, maxHeight: req.maxHeight, codec: req.codec,
                     audioFormat: req.audioFormat, outDir: ctx.folder,
@@ -662,7 +644,7 @@ async function poolFiles(folder, out, depth = 0) {
 
 /// The nearest folder on the way up that exists can be written to (the YTD folder itself is created later).
 function canCreate(dir) {
-    for (let d = dir; d !== '/'; d = path.dirname(d)) {
+    for (let d = dir; !isRoot(d); d = path.dirname(d)) {
         if (fs.existsSync(d)) { try { fs.accessSync(d, fs.constants.W_OK); return true; } catch { return false; } }
     }
     return false;
@@ -676,7 +658,7 @@ async function suggestions() {
     const mp = await p.GetMediaPool();
     const files = (await poolFiles(await mp.GetRootFolder(), []))
         .filter((f) => fs.existsSync(path.dirname(f.path)));       // a drive that isn't connected is no place to save
-    const list = suggestFolders(files, { home: os.homedir(), exclude: [path.join(os.homedir(), 'Downloads/YTD')] })
+    const list = suggestFolders(files, { home: os.homedir(), exclude: [path.join(os.homedir(), 'Downloads', 'YTD')] })
         .filter((s) => canCreate(s.folder));
     suggestCache = { project: name, at: Date.now(), list };
     return list;
@@ -737,7 +719,7 @@ async function again(_e, key, choices) {
     return { ok: true, id, title: e.title };
 }
 
-/// A picture of the file (the embedded cover, or a frame), from macOS's Quick Look. Cached (up to 80); null for none.
+/// A picture of the file (the embedded cover, or a frame), from Windows's own thumbnails. Cached (up to 80); null for none.
 const thumbCache = new Map();
 async function fileThumb(file) {
     if (!file || !fs.existsSync(file)) return null;
@@ -773,7 +755,7 @@ function freshLink() {
 function createWindow() {
     win = new BrowserWindow({
         width: 440, height: 680, minWidth: 380, minHeight: 480,
-        title: 'YTDavinci', backgroundColor: '#1c1c1e', useContentSize: true,
+        title: 'YTDavinci', icon: path.join(__dirname, 'icon.png'), backgroundColor: '#1c1c1e', useContentSize: true,
         // keep the list and progress live while DaVinci's window covers the panel
         webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false },
     });
@@ -785,9 +767,7 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-    // the panel runs as its own app (Electron): give it the YTDavinci icon in the Dock and the app switcher
-    const icon = path.join(__dirname, 'icon.png');
-    if (fs.existsSync(icon) && app.dock) app.dock.setIcon(nativeImage.createFromPath(icon));
+    app.setAppUserModelId?.('com.eliyahillel.ytd.panel');      // a taskbar button of its own, with the YTDavinci icon
     restoredRows = loadPending();
     // the page asks for these once it is ready (the window's first focus comes before that)
     ipcMain.handle('ytd:init', () => ({ hebrew: hebrew(), settings: settings(), pending: restoredRows, link: freshLink() }));
@@ -822,7 +802,7 @@ app.whenReady().then(() => {
         if (!p) return true;
         // A project's YTD folder isn't created until the first download; walk up to the nearest existing folder
         let target = p;
-        while (target && target !== '/' && !fs.existsSync(target)) target = path.dirname(target);
+        while (target && !isRoot(target) && !fs.existsSync(target)) target = path.dirname(target);
         if (target && fs.existsSync(target)) {
             if (fs.statSync(target).isDirectory() && target !== p) shell.openPath(target);
             else shell.showItemInFolder(target);

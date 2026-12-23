@@ -6,25 +6,42 @@ on:
 concurrency: { group: windows, cancel-in-progress: true }
 permissions: { contents: read }
 jobs:
-  test:
+  app:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - run: npm ci
-      - run: npm test
       - uses: actions/cache@v6
         with: { path: vendor, key: "vendor-${{ hashFiles('scripts/vendor.mjs') }}" }
       - run: npm run vendor
-      - run: node scripts/check-app.mjs
+      - run: npm test
       - run: node scripts/check-windows.mjs
         if: always()
-      - run: node scripts/shots.mjs shots
+        timeout-minutes: 3
+      - run: node scripts/check-app.mjs
         if: always()
+        timeout-minutes: 6
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - uses: actions/cache@v6
+        with: { path: vendor, key: "vendor-${{ hashFiles('scripts/vendor.mjs') }}" }
+      - run: npm run vendor
+      - run: node scripts/shots.mjs shots
+        timeout-minutes: 3
       - run: npm run dist
+        if: always()
       - run: node scripts/check-installer.mjs
+        if: always()
+        timeout-minutes: 5
       - uses: actions/upload-artifact@v7
         if: always()
         with:

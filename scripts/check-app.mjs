@@ -22,7 +22,7 @@ const seconds = (f) => Number(probe(f).format.duration);
 mkdirSync(F('live'));
 let maker = null;
 const goLive = async () => {
-    maker ??= spawn('ffmpeg', ['-v', 'error', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25', '-f', 'lavfi', '-i', 'sine=440', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac',
+    maker ??= spawn('ffmpeg', ['-v', 'quiet', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25', '-f', 'lavfi', '-i', 'sine=440', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac',
         '-f', 'hls', '-hls_time', '1', '-hls_list_size', '6', '-hls_flags', 'delete_segments', F('live/live.m3u8')], { stdio: 'inherit' });
     while (!existsSync(F('live/live2.ts'))) await new Promise((r) => setTimeout(r, 200));
 };
@@ -201,7 +201,7 @@ await Promise.all(Array.from({ length: 4 }, async () => {        // four apps at
         finally { await a?.quit().catch(() => {}); if (a) rmSync(a.data, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
     }
 }));
-maker?.kill();
+if (maker) { const e = new Promise((r) => maker.once('exit', r)); maker.kill('SIGKILL'); await e; }
 server.close();
 rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 console.log(bad ? `${bad} failed` : 'all passed');

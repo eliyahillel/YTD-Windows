@@ -8,10 +8,10 @@
                              settings: { kind: 'video', maxHeight: 0, codec: 'h264', audioFormat: 'm4a', place: 'end', sceneEngine: 'resolve', track: 1, recentOpen: true,
                                          organize: 'flat', subs: 'creator', scenes: 'cut', retime: 'flow', more: location.hash.includes('more') } }),
         context: async () => ({ ok: true, project: 'חתונה 2026', timeline: 'Timeline 1', videoTracks: 3, audioTracks: 2, custom: false,
-                                folder: '/Volumes/Work/Wedding 2026/YTD',
-                                options: [{ folder: '/Volumes/Work/Wedding 2026/YTD', kind: 'guess', count: 42, total: 45 },
-                                          { folder: '/Volumes/Archive/Footage 2025/YTD', kind: 'guess', count: 12, total: 45 },
-                                          { folder: '/Users/me/Downloads/YTD/DaVinci/Wedding 2026', kind: 'downloads' }] }),
+                                folder: 'D:\\Work\\Wedding 2026\\YTD',
+                                options: [{ folder: 'D:\\Work\\Wedding 2026\\YTD', kind: 'guess', count: 42, total: 45 },
+                                          { folder: 'E:\\Archive\\Footage 2025\\YTD', kind: 'guess', count: 12, total: 45 },
+                                          { folder: 'C:\\Users\\me\\Downloads\\YTD\\DaVinci\\Wedding 2026', kind: 'downloads' }] }),
         download: async () => ({ ok: false, error: 'preview' }), cancel: async () => {}, chooseFolder: async () => null,
         saveSettings: async () => {}, reveal: async () => {}, onJob: (fn) => { window.demoJob = fn; }, onClipboard: () => {},
         recent: async () => [
@@ -187,15 +187,15 @@
     window.addEventListener('focus', refreshContext);
     setInterval(refreshContext, 4000);
 
-    function tilde(p) { return p.replace(/^\/Users\/[^/]+/, '~'); }
-    /// The end of a long path is what tells folders apart: …/Client Job/YTD
+    function tilde(p) { return p.replace(/^[A-Z]:\\Users\\[^\\]+/i, '~'); }
+    /// The end of a long path is what tells folders apart: …\Client Job\YTD
     function shortPath(p, max = 48) {
         const t = tilde(p);
         if (t.length <= max) return t;
-        const parts = t.split('/');
-        let out = parts.slice(-2).join('/');
-        for (let i = parts.length - 3; i >= 0 && out.length + parts[i].length < max - 4; i--) out = parts[i] + '/' + out;
-        return '…/' + out;
+        const parts = t.split('\\');
+        let out = parts.slice(-2).join('\\');
+        for (let i = parts.length - 3; i >= 0 && out.length + parts[i].length < max - 4; i--) out = parts[i] + '\\' + out;
+        return '…\\' + out;
     }
     function folderMenu() {
         const m = $('folderMenu');
@@ -218,7 +218,7 @@
         }
         m.appendChild(Object.assign(document.createElement('div'), { className: 'sep' }));
         item('folderAdd', L('תיקייה אחרת…', 'Another folder…'), '', () => api.chooseFolder()).querySelector('.path').style.direction = 'inherit';
-        item('reveal', L('הצג ב-Finder', 'Show in Finder'), '', () => api.reveal(lastCtx.folder)).querySelector('.path').style.direction = 'inherit';
+        item('reveal', L('הצג בתיקייה', 'Show in folder'), '', () => api.reveal(lastCtx.folder)).querySelector('.path').style.direction = 'inherit';
     }
     function closeFolderMenu() { $('folderMenu').classList.add('hidden'); $('folderBtn').classList.remove('open'); }
     $('folderBtn').addEventListener('click', (e) => {
@@ -468,7 +468,7 @@
         if (finished) el.dataset.finished = '1';
         if (j.state === 'imported' && j.file) {
             el.ondblclick = () => api.reveal(j.file);
-            el.title = L('לחיצה כפולה: הצג ב-Finder', 'Double-click: show in Finder');
+            el.title = L('לחיצה כפולה: הצג בתיקייה', 'Double-click: show in folder');
         }
     });
 
@@ -492,7 +492,7 @@
             const el = document.createElement('div');
             el.className = 'recent';
             el.draggable = true;
-            el.title = L('גרור לטיימליין · לחיצה כפולה: הצג ב-Finder', 'Drag onto the timeline · double-click: show in Finder');
+            el.title = L('גרור לטיימליין · לחיצה כפולה: הצג בתיקייה', 'Drag onto the timeline · double-click: show in folder');
             el.innerHTML = `<div class="thumb none"></div><div class="text"><span class="title"></span><span class="meta"></span></div>
                             <button class="iconbtn add">${ico('plus')}</button>`;
             el.querySelector('.title').textContent = r.title;

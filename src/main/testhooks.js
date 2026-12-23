@@ -1,6 +1,8 @@
-// Only in test runs (YTD_TEST=1): lets a script drive the app over stdin, one JSON line per step, e.g.
+// Only in test runs (YTD_TEST=1): lets the script that started the app drive it (over a local connection it opened,
+// YTD_TESTPORT; a Windows app has no usable stdin), one JSON line per step, e.g.
 // {"do":"act","args":["download"]} · {"do":"shot","file":"/tmp/a.png","win":"settings"} · {"do":"js","code":"…"} · {"do":"state"}
 import { createInterface } from 'node:readline';
+import { connect } from 'node:net';
 
 export function run({ m, win, settingsWin, openSettings, leave, writeFileSync }) {
     const target = (s) => (s.win === 'settings' ? settingsWin() : win());
@@ -16,10 +18,13 @@ export function run({ m, win, settingsWin, openSettings, leave, writeFileSync })
         // sample rows for pictures: drawn as given, never downloaded
         rows: (s) => { m.jobs = s.rows.map((r, i) => ({ pending: false, isActive: false, info: {}, view: () => ({ id: 'r' + i, progress: null, output: null, warning: false, date: Date.now(), kind: 'video', errorLine: '', ...r }), toHistory: () => ({}), ...r, id: 'r' + i })); m.changed(); },
     };
-    createInterface({ input: process.stdin }).on('line', async (line) => {
+    if (!process.env.YTD_TESTPORT) return;
+    const wire = connect(Number(process.env.YTD_TESTPORT), '127.0.0.1');
+    wire.on('error', () => {});
+    createInterface({ input: wire }).on('line', async (line) => {
         let r;
         try { const s = JSON.parse(line); r = { ok: true, value: await steps[s.do](s) }; } catch (e) { r = { ok: false, error: e.message }; }
-        process.stdout.write('@@' + JSON.stringify(r) + '\n');
+        wire.write(JSON.stringify(r) + '\n');
     });
-    process.stdout.write('@@{"ready":true}\n');
+    wire.write('{"ready":true}\n');
 }
