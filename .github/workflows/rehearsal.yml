@@ -23,7 +23,8 @@ jobs:
       - uses: actions/cache@v6
         with: { path: vendor, key: "vendor-${{ hashFiles('scripts/vendor.mjs') }}" }
       - run: npm run vendor
-      - run: npm run dist && node scripts/kit.mjs && move dist\kit C:\kit
+      - id: kit
+        run: npm run dist && node scripts/kit.mjs && xcopy /E /I /Q dist\kit C:\kit
         env: { YTD_FAST: 1 }
       - name: The kit, on a bare computer
         timeout-minutes: 25
@@ -36,7 +37,7 @@ jobs:
             if errorlevel 1 exit /b 1
           )
       - name: The same from Hebrew folders with spaces
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.kit.outcome == 'success' }}
         timeout-minutes: 15
         env: { PATH: 'C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0', CI: '1' }
         run: |

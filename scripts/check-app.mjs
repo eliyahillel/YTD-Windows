@@ -84,9 +84,10 @@ const cases = {
             await a.act('set', 'embedMeta', embed);
             if (!embed) await a.act('set', 'kind', 'audio');
             await get(a, 'movie.mp4');
-            await ended(a, n);
+            const first = (await ended(a, n)).jobs[0].output, before = readFileSync(first);
             await get(a, 'again/movie.mp4');
             const s = await ended(a, n + 1);
+            assert.ok(readFileSync(first).equals(before), 'the file that was there is untouched');
             assert.ok(s.jobs[0].state === 'done' && !s.jobs[0].alreadyExisted && path.basename(s.jobs[0].output).includes(' (2)'), s.jobs[0].output + s.jobs[0].detail);
         }
         assert.equal(out(a).length, 4, out(a).join());

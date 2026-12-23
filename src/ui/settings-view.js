@@ -40,7 +40,7 @@ export function SettingsView({ st }) {
             ${p.note && html`<div class="set"><${Note} icon="triangle-alert" color="orange">${p.note}<//></div>`}<//>`}
         <${Group} title=${L('עדכונים', 'Updates')}><${Line} label=${L('בדוק עדכונים בכל פתיחה של האפליקציה', 'Check for updates every time the app opens')}><${Switch} on=${s.autoUpdate} onChange=${set('autoUpdate')} label=${L('בדוק עדכונים בכל פתיחה של האפליקציה', 'Check for updates every time the app opens')}/><//>
             <div class="set"><b class="name">YTD</b><span class="label"><${AppStatus} u=${u} busy=${st.hasActive}/></span><button type="button" class="btn" onClick=${() => setNotes(!notes)}>${L('מה חדש', "What's new")}</button>
-                ${['checking', 'installing'].includes(u.appState) && html`<${Spinner}/>`}${['available', 'installFailed'].includes(u.appState) && html`<button type="button" class="btn primary" onClick=${() => act('installApp')}>${L('עדכן ופתח מחדש', 'Update & reopen')}</button>`}</div>
+                ${['checking', 'installing'].includes(u.appState) && html`<${Spinner}/>`}${u.appState === 'installFailed' && html`<button type="button" class="btn" onClick=${() => act('downloadPage')}>${L('לדף ההורדה', 'Download page')}</button>`}${['available', 'installFailed'].includes(u.appState) && html`<button type="button" class="btn primary" onClick=${() => act('installApp')}>${L('עדכן ופתח מחדש', 'Update & reopen')}</button>`}</div>
             ${notes && html`<div class="set allnotes"><${NotesList} versions=${u.bundledNotes} headings/></div>`}
             <div class="set"><b class="name">yt-dlp</b><span class="label"><${YtStatus} u=${u}/></span>${['checking', 'updating'].includes(u.ytState) && html`<${Spinner}/>`}
                 ${u.ytState === 'available' && html`<button type="button" class="btn primary" onClick=${() => act('installYtdlp')}>${L(`עדכן ל-${u.ytLatest}`, `Update to ${u.ytLatest}`)}</button>`}
@@ -56,7 +56,7 @@ function AppStatus({ u, busy }) {
         case 'checking': return looking();
         case 'upToDate': return html`<${Note} icon="badge-check" color="green">${L(`הגרסה העדכנית ביותר (${u.appVersion})`, `Latest version (${u.appVersion})`)}<//>`;
         case 'available': return html`<${Note} icon="circle-arrow-down" color="tint">${L(`יש גרסה חדשה: ${u.appLatest}. מותקנת: ${u.appVersion}`, `New version: ${u.appLatest}. Installed: ${u.appVersion}`)}<//>`;
-        case 'installing': return html`<span class="dim">${busy ? L('יתעדכן כשההורדות יסתיימו', 'Will update when downloads finish') : L('מעדכן… האפליקציה תיפתח מחדש', 'Updating… the app will reopen')}</span>`;
+        case 'installing': return html`<span class="dim">${busy ? L('יתעדכן כשההורדות יסתיימו', 'Will update when downloads finish') : L('מעדכן… האפליקציה תיפתח מחדש', 'Updating… the app will reopen') + (u.appProgress > 0 && u.appProgress < 1 ? ` (${Math.round(u.appProgress * 100)}%)` : '')}</span>`;
         case 'failed': return offline();
         case 'installFailed': return html`<${Note} icon="triangle-alert" color="orange">${L(`העדכון נכשל: ${u.appError}`, `Update failed: ${u.appError}`)}<//>`;
         default: return L(`גרסה ${u.appVersion}`, `Version ${u.appVersion}`);

@@ -6,7 +6,7 @@ const root = path.resolve(import.meta.dirname, '..'), kit = path.join(root, 'dis
 rmSync(kit, { recursive: true, force: true });
 mkdirSync(path.join(kit, 'scripts'), { recursive: true });
 cpSync(path.join(root, 'dist', 'YTD-Setup.exe'), path.join(kit, 'YTD-Setup.exe'));
-for (const f of ['drive', 'site', 'check-computer', 'check-app', 'check-hard']) cpSync(path.join(root, 'scripts', f + '.mjs'), path.join(kit, 'scripts', f + '.mjs'));
+for (const f of ['drive', 'site', 'check-computer', 'feed', 'check-app', 'check-hard']) cpSync(path.join(root, 'scripts', f + '.mjs'), path.join(kit, 'scripts', f + '.mjs'));
 writeFileSync(path.join(kit, 'run.cmd'), `@echo off
 rem Installs YTD (for this user only, no administrator) and checks it on this computer. Shows no windows, touches no settings.
 rem run.cmd            everything

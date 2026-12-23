@@ -5,6 +5,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { launch } from './drive.mjs';
+import { makeFeed } from './feed.mjs';
 import { F, at, ended, ff, get, goLive, goLiveVP9, out, pages, probe, runCases, seconds, site, sleep, stallSoon, story } from './site.mjs';
 
 const video = (f) => probe(f).streams.find((s) => s.codec_type === 'video' && !s.disposition.attached_pic), audio = (f) => probe(f).streams.find((s) => s.codec_type === 'audio');
@@ -36,7 +37,9 @@ pages.set('/busy.mp4', (n, r) => { if (n === 3) { r.writeHead(429); r.end(); ret
 
 const key = generateKeyPairSync('ed25519'), publicKey = key.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64');
 const update = Buffer.from('MZ this would be an installer');
-pages.set('/update.json', (_n, r) => { r.writeHead(200, { 'content-type': 'application/json' }); r.end(JSON.stringify({ version: '9.9.9', url: site + 'setup.exe', edSignature: sign(null, update, key.privateKey).toString('base64') })); return true; });
+const signer = (text) => sign(null, Buffer.from(text), key.privateKey).toString('base64');
+const offer = (page, more, change = (t) => t) => pages.set(page, (_n, r) => { r.writeHead(200, { 'content-type': 'application/json' }); r.end(change(makeFeed({ version: '9.9.9', url: site + 'setup.exe', installer: update, ...more }, signer))); return true; });
+offer('/update.json', { somethingNew: 1 });
 let served = update;
 pages.set('/setup.exe', (_n, r) => { r.writeHead(200); r.end(served); return true; });
 pages.set('/news.json', (_n, r) => { r.writeHead(200, { 'content-type': 'application/json' }); r.end(JSON.stringify({ versions: [{ version: '9.9.9', items: [{ icon: 'tag', he: 'חדש', en: 'New' }] }, { version: '9.0.0', items: [{ icon: 'tag', he: 'ב', en: 'b' }] }, { version: '1.0.0', items: [{ icon: 'tag', he: 'א', en: 'a' }] }] })); return true; });
@@ -311,13 +314,39 @@ const cases = {
         served = Buffer.from('MZ this one was changed on the way!');
         await a.act('installApp');
         s = await a.until((x) => x.updates.appState === 'installFailed', 20_000);
-        assert.match(s.updates.appError, /signature/);
+        assert.match(s.updates.appError, /right one/);
         served = update;
         if (process.platform !== 'win32') {              // (on Windows check-installer.mjs goes all the way)
             await a.act('installApp');
-            s = await a.until((x) => x.updates.appState === 'installFailed' && !/signature/.test(x.updates.appError), 20_000);
+            s = await a.until((x) => x.updates.appState === 'installFailed' && !/right one/.test(x.updates.appError), 20_000);
             assert.match(s.updates.appError, /only on Windows/);
         }
+    }],
+    'feeds that are not the owner\'s, and an update that did not finish': [() => ({ YTD_NOUPDATE: '', YTD_FEED: site + 'forged-1.json', YTD_UPDATEKEY: publicKey }), async (a) => {
+        offer('/forged-1.json', {}, (t) => t.replace('9.9.9', '9.9.8'));                                 // changed after signing
+        offer('/other-app.json', { app: 'com.somebody.else' });
+        offer('/old.json', { version: '0.5.0' });                                                       // an old installer, honestly signed
+        pages.set('/unsigned.json', (_n, r) => { r.writeHead(200); r.end(JSON.stringify({ version: '9.9.9', url: site + 'setup.exe', edSignature: signer(update) })); return true; });
+        await a.until((x) => x.updates.appState === 'failed', 40_000);
+        const again = async (feed, want, data) => {
+            const b = await launch({ YTD_LANG: 'en', YTD_NOUPDATE: '', YTD_FEED: site + feed, YTD_UPDATEKEY: publicKey, ...(data && { YTD_DATA: data }) });
+            try { return await b.until((x) => x.updates.appState === want, 40_000); } finally { await b.quit(); }
+        };
+        await Promise.all([again('other-app.json', 'failed'), again('old.json', 'upToDate'), again('unsigned.json', 'failed'), again('nothing-here.json', 'upToDate')]);
+        // an installer whose download goes silent in the middle
+        offer('/silent.json', { url: site + 'silent.exe' });
+        pages.set('/silent.exe', (_n, r) => { r.writeHead(200, { 'content-length': update.length }); r.write(update.subarray(0, 10)); return true; });
+        const c = await launch({ YTD_LANG: 'en', YTD_NOUPDATE: '', YTD_SILENCE: '1500', YTD_FEED: site + 'silent.json', YTD_UPDATEKEY: publicKey });
+        try {
+            await c.until((x) => x.updates.appState === 'available', 40_000);
+            await c.act('installApp');
+            assert.match((await c.until((x) => x.updates.appState === 'installFailed', 20_000)).updates.appError, /stopped in the middle/);
+        } finally { await c.quit(); }
+        const d = F('half-updated');
+        mkdirSync(d);
+        writeFileSync(path.join(d, 'settings.json'), JSON.stringify({ language: 'en', updating: '9.9.9' }));
+        assert.match((await again('update.json', 'installFailed', d)).updates.appError, /didn't finish/);
+        assert.equal(JSON.parse(readFileSync(path.join(d, 'settings.json'), 'utf8')).updating, null);
     }],
     'the panel into a DaVinci folder': [() => {
         const lib = F('resolve', 'Developer', 'Workflow Integrations', 'Examples', 'SamplePromisePlugin');

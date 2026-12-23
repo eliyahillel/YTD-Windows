@@ -203,7 +203,7 @@ function Footer({ st }) {
         ${u.updating && html`<span class="line dim"><${Spinner}/>${L('מעדכן את yt-dlp…', 'Updating yt-dlp…')}</span>`}<span class="grow"/>
         ${u.appState === 'available' && html`<button type="button" class="text tint" title=${L('מעדכן ופותח את האפליקציה מחדש', 'Updates and reopens the app')} onClick=${() => act('installApp')}><${Icon} n="circle-arrow-down" size=${15}/>${L(`גרסה ${u.appLatest} זמינה · עדכן`, `Version ${u.appLatest} is out · Update`)}</button>
             ${u.notes.hasPreview && !u.notes.mode && html`<button type="button" class="text dim" title=${L('מה תקבל בעדכון, לפני שמעדכנים', 'What the update brings, before you update')} onClick=${() => act('previewNotes')}>${L('מה חדש?', "What's new?")}</button>`}`}
-        ${u.appState === 'installing' && html`<span class="line dim"><${Spinner}/>${st.hasActive ? L('YTD יתעדכן כשההורדות יסתיימו', 'YTD will update when downloads finish') : L('מעדכן את YTD…', 'Updating YTD…')}</span>`}
+        ${u.appState === 'installing' && html`<span class="line dim"><${Spinner}/>${st.hasActive ? L('YTD יתעדכן כשההורדות יסתיימו', 'YTD will update when downloads finish') : L('מעדכן את YTD…', 'Updating YTD…') + (u.appProgress > 0 && u.appProgress < 1 ? ` ${Math.round(u.appProgress * 100)}%` : '')}</span>`}
         ${u.appState === 'installFailed' && html`<button type="button" class="text orange" title=${u.appError} onClick=${() => act('installApp')}><${Icon} n="triangle-alert" size=${15}/>${L('העדכון נכשל · נסה שוב', 'Update failed · Try again')}</button>`}
         <button type="button" class="text dim" title=${L('הגדרות (Ctrl+,)', 'Settings (Ctrl+,)')} onClick=${() => window.ytd.settings()}><${Icon} n="settings" size=${15}/>${L('הגדרות', 'Settings')}</button></footer>`;
 }

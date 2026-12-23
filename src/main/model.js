@@ -17,7 +17,7 @@ import * as signin from './signin.js';
 import { detectEncoder } from './encoders.js';
 import { Job, newRemedies } from './job.js';
 import { runJob, stopFully } from './engine.js';
-import { Updates } from './updates.js';
+import { APP_REPO, Updates } from './updates.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const defaultFolder = path.join(os.homedir(), 'Downloads', 'YTD');
@@ -27,7 +27,7 @@ const DEFAULTS = {
     kind: 'video', maxHeight: 1080, codec: 'h264', audioFormat: 'mp3', wantSubs: false, wantThumb: false, wantInfo: false,
     embedMeta: true, autoUpdate: true, cookiesBrowser: '', firefoxProfile: '', signedIn: {},
     advValues: {}, advText: '', ffRecipe: '', ffCustom: '', ffExt: '', ffKeep: true, ytdlpHistory: [], ffHistory: [],
-    folderNoticeShown: false, lastUpdate: null, whatsNewSeen: null, whatsNewPreviewed: null, windowBounds: null,
+    folderNoticeShown: false, lastUpdate: null, whatsNewSeen: null, whatsNewPreviewed: null, updating: null, windowBounds: null,
 };
 /// What the windows may set directly.
 const settable = ['language', 'appearance', 'soundOn', 'soundName', 'kind', 'maxHeight', 'codec', 'audioFormat', 'wantSubs', 'wantThumb', 'wantInfo',
@@ -588,7 +588,7 @@ export class Model {
         openFolder: () => this.openFolder(),
         chooseFolder: () => this.chooseFolder(),
         answer: (id, i) => { if (this.modal?.id === id) this.#answer?.(i); },
-        repairTools: () => (this.missing.every((n) => n === 'yt-dlp') ? this.updates.installYtdlp() : this.host.openURL('https://github.com/eliyahillel/YTD-Windows/releases/latest')),
+        repairTools: () => (this.missing.every((n) => n === 'yt-dlp') ? this.updates.installYtdlp() : this.actions.downloadPage()),
 
         browser: async (b) => { await this.useBrowser(b); if (b === 'firefox') this.refreshBrowsers(); },
         signIn: (b) => this.signIn(b),
@@ -601,6 +601,7 @@ export class Model {
         checkUpdates: () => this.updates.check(),
         installYtdlp: () => this.updates.installYtdlp(),
         installApp: () => { this.updates.installApp(); if (this.updates.notes.mode === 'preview') this.updates.closeNotes(); },
+        downloadPage: () => this.host.openURL(`https://github.com/${APP_REPO}/releases/latest`),
         toggleNotes: () => this.updates.toggleNotes(),
         closeNotes: () => this.updates.closeNotes(),
         allNotes: () => { this.updates.notes.all = !this.updates.notes.all; this.changed(); },
@@ -621,7 +622,7 @@ export class Model {
     view() {
         const { formatRows = [], ...info } = this.info ?? {}, s = this.s, pl = this.playlist;
         const prev = this.info ? this.jobs.filter((j) => j.state === 'done' && sameVideoLink(j.info, this.info)) : [];
-        const { signedIn, windowBounds, whatsNewSeen, whatsNewPreviewed, lastUpdate, folderNoticeShown, ...settings } = s;
+        const { signedIn, windowBounds, updating, whatsNewSeen, whatsNewPreviewed, lastUpdate, folderNoticeShown, ...settings } = s;
         return {
             hebrew: Lang.hebrew, rev: this.rev, url: this.url, settings, outputDir: shortHome(s.outputDir),
             info: this.info ? info : null, formatRows, fetching: this.fetching, fetchError: this.fetchError, fetchCanRetry: this.fetchCanRetry, fetchNeedsLogin: this.fetchNeedsLogin,

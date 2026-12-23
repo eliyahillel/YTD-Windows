@@ -5,9 +5,15 @@ import { L } from './lang.js';
 /// blocked (Windows or the antivirus won't let yt-dlp start) · nameTooLong · folder · locked (another program holds the file) · diskFull · unavailable
 /// Windows writes its own messages in the system's language, so its errors are matched by number.
 export function classify(rawErr, lastPP) {
-    // yt-dlp's warnings (such as "some formats are DRM protected") say nothing about why it failed
-    const lines = String(rawErr || '').split('\n'), said = lines.filter((l) => !/^\s*WARNING:/i.test(l));
-    const e = said.join('\n').toLowerCase();
+    // yt-dlp's warnings (such as "some formats are DRM protected") aren't the reason it failed. Only when the errors say
+    // nothing specific may a warning name something worth waiting for or signing in for.
+    const lines = String(rawErr || '').split('\n'), warning = (l) => /^\s*WARNING:/i.test(l);
+    const f = classifyText(lines.filter((l) => !warning(l)).join('\n'), lastPP);
+    if (f !== 'extraction') return f;
+    return lines.filter(warning).map((l) => classifyText(l, null)).find((g) => ['botCheck', 'rateLimited', 'offline'].includes(g)) ?? f;
+}
+function classifyText(text, lastPP) {
+    const e = text.toLowerCase();
     const has = (...n) => n.some((x) => e.includes(x));
     const win = (...codes) => codes.some((c) => e.includes(`[winerror ${c}]`) || e.includes(`[errno ${c}]`) || e.includes(`error ${c}:`));
 
@@ -71,6 +77,7 @@ export function friendlyError(err, f = null) {
         ['has been removed', () => L('הסרטון הוסר', 'The video was removed')],
         ['unsupported url', () => L('האתר או הקישור לא נתמכים', 'This site or link is not supported')],
         ['http error 404', () => L('הדף לא נמצא באתר (404). בדוק את הקישור.', "The page wasn't found on the site (404). Check the link.")],
+        ['http error 410', () => L('הדף הוסר מהאתר (410).', 'The page was removed from the site (410).')],
         ['is not a valid url', () => L('הקישור לא תקין', 'The link is not valid')],
         ['certificate_verify_failed', () => L('בעיית אבטחה בחיבור. VPN, אנטי-וירוס או רשת ארגונית מפריעים לחיבור המאובטח.', 'Secure connection problem. A VPN, antivirus or office network is interfering.')],
         ['requested format is not available', () => L('האיכות שביקשת לא זמינה לסרטון הזה כרגע. נסה רזולוציה או קודק אחרים.', "The requested quality isn't available for this video right now. Try another resolution or codec.")],

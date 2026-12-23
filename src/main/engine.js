@@ -154,7 +154,7 @@ function handleLine(m, job, line, isErr) {
         const target = finalPath(job);
         if (!job.fix.forceOverwrite && !job.qualityAbort && !job.existingFile && exists(target) && !ownFile(m, job, target)) {
             job.existingFile = target;
-            stop(job);
+            stopAtOnce(job);
         }
     } else if (line.startsWith('FINAL|')) {
         job.output = line.slice(6);
@@ -165,6 +165,12 @@ function handleLine(m, job, line, isErr) {
 }
 
 /// A live recording is asked to finish its file; anything else can stop at once (yt-dlp resumes from its parts).
+/// For a file that is already there: yt-dlp takes it for its own download and goes straight on to write the details and the
+/// cover into it. taskkill needs a moment to start, which is enough for that, so here yt-dlp is ended directly. (It has just
+/// chosen the name and runs no other program yet.)
+function stopAtOnce(job) {
+    if (isWin) job.process?.kill('SIGKILL'); else interrupt(job.process);
+}
 export function stop(job) {
     if (job.info.isLive) interrupt(job.process); else if (isWin) killTree(job.process); else interrupt(job.process);
 }

@@ -6,6 +6,7 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { launch } from './drive.mjs';
+import { makeFeed } from './feed.mjs';
 
 if (process.platform !== 'win32' || !process.env.CI) throw new Error('only on a throwaway Windows test machine');
 const setup = path.resolve(import.meta.dirname, '../dist/YTD-Setup.exe'), programs = path.join(process.env.LOCALAPPDATA, 'Programs'), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -28,8 +29,8 @@ await a.quit();
 
 mkdirSync(path.join(process.env.LOCALAPPDATA, 'YTD', 'signin', 'chrome'), { recursive: true });
 // the whole way of an update: the installed app finds it, downloads it, checks the signature, and hands over to it
-const key = generateKeyPairSync('ed25519'), data = readFileSync(setup), signature = sign(null, data, key.privateKey).toString('base64');
-const server = createServer((q, r) => { if (q.url === '/update.json') r.end(JSON.stringify({ version: '9.9.9', url: `http://127.0.0.1:${server.address().port}/setup.exe`, edSignature: signature })); else if (q.url === '/setup.exe') r.end(data); else { r.writeHead(404); r.end(); } });
+const key = generateKeyPairSync('ed25519'), data = readFileSync(setup), signer = (text) => sign(null, Buffer.from(text), key.privateKey).toString('base64');
+const server = createServer((q, r) => { if (q.url === '/update.json') r.end(makeFeed({ version: '9.9.9', url: `http://127.0.0.1:${server.address().port}/setup.exe`, installer: data }, signer)); else if (q.url === '/setup.exe') r.end(data); else { r.writeHead(404); r.end(); } });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const feed = { YTD_LANG: 'en', YTD_NOUPDATE: '', YTD_FEED: `http://127.0.0.1:${server.address().port}/update.json`, YTD_UPDATEKEY: key.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64') };
 /// `busy`: another program (the panel in DaVinci) is using YTD's ffmpeg for a while when the update is asked for.
@@ -41,10 +42,12 @@ async function update(name, busy = 0) {
     old.act('installApp').catch(() => {});                    // (the app is gone before it can answer)
     await new Promise((r) => (old.p.exitCode !== null ? r() : old.p.once('exit', r)));
     console.log(`  ${name}: signature checked and handed over (${took()})`);
-    for (let i = 0; i < 150 && !count(); i++) await sleep(1000);
-    if (!count()) console.log(execFileSync('tasklist', ['/FO', 'CSV', '/NH']).toString().split('\n').filter((l) => /setup|ffmpeg|yt-dlp|deno|uninst|Un_/i.test(l)).join('\n') || '  (no installer is running)');
-    assert.ok(count(), 'the app opens again after an update');
-    assert.ok(statSync(exe).ctimeMs > before, 'its files are new');
+    // back = the new files are in place, the installer is done, and YTD runs (the old one's helpers take a moment to close)
+    const setupRuns = () => execFileSync('tasklist', ['/FI', 'IMAGENAME eq YTD-Setup-9.9.9.exe', '/FO', 'CSV', '/NH']).toString().includes('9.9.9');
+    const back = () => { try { return statSync(exe).ctimeMs > before && !setupRuns() && count() > 0; } catch { return false; } };
+    for (let i = 0; i < 150 && !back(); i++) await sleep(1000);
+    if (!back()) console.log(execFileSync('tasklist', ['/V', '/FO', 'CSV', '/NH']).toString().split('\n').filter((l) => /setup|ytd|ffmpeg|yt-dlp|deno|uninst|Un_/i.test(l)).join('\n') || '  (no installer is running)');
+    assert.ok(back(), 'the app opens again after an update, with new files');
     console.log(`✔ ${name}: updated in place and opened again (${took()})`);
 }
 const stopApp = async () => { execFileSync('taskkill', ['/IM', 'YTD.exe', '/F', '/T'], { stdio: 'ignore' }); await sleep(2000); };

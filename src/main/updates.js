@@ -1,11 +1,17 @@
 // Keeping yt-dlp and YTD itself up to date, and the "What's new" notes.
 //
 // yt-dlp: its GitHub release, checked against the release's own SHA2-256SUMS, unpacked next to the app's copy and used
-// until a newer YTD ships one at least as new. YTD: update.json on the latest GitHub release names the installer and
-// its Ed25519 signature (made with the same key as the Mac app's updates); it runs only if the signature fits.
+// until a newer YTD ships one at least as new. YTD: update.json on the latest GitHub release is
+//   { "manifest": "<JSON text>", "edSignature": "<base64>" }
+// The signature (Ed25519, the same key as the Mac app's updates) covers the exact bytes of the manifest text, and nothing
+// in it is used before the signature fits:
+//   { "app": "com.eliyahillel.ytd.windows", "version", "url" (the installer), "sha256", "size", "minBuild" (Windows) }
+// So neither another file nor an old installer under a new number can be passed off as an update. Unknown fields are ignored.
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +23,7 @@ import { killChildren, runProcess } from './run.js';
 import { Tools } from './tools.js';
 
 export const APP_REPO = 'eliyahillel/YTD-Windows';
+export const APP_ID = 'com.eliyahillel.ytd.windows';
 const PUBLIC_KEY = (isTest && env.YTD_UPDATEKEY) || readFileSync(new URL('../../UPDATE_PUBLIC_KEY', import.meta.url), 'utf8').trim();
 const FEED = env.YTD_FEED || `https://github.com/${APP_REPO}/releases/latest/download/update.json`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -43,6 +50,8 @@ export class Updates {
     appState = 'idle';
     appLatest = null;
     appError = null;
+    appProgress = 0;                 // of the installer's download
+    unfinished = null;               // the version an earlier update started to install and didn't
     version = '';                    // yt-dlp's
     updating = false;
     notes = { mode: null, version: null, open: false, all: false, entries: [], preview: [], previewAll: [] };
@@ -60,6 +69,8 @@ export class Updates {
     #set(o) { Object.assign(this, o); this.m.changed(); }
 
     async launch() {
+        const tried = this.m.s.updating;
+        if (tried) { this.unfinished = isNewer(tried, this.appVersion) ? tried : null; this.m.save('updating', null); }
         await this.#dropOld();
         this.#set({ version: await this.#installed() });
         if (!this.m.s.autoUpdate || env.YTD_NOUPDATE) return;
@@ -142,7 +153,7 @@ export class Updates {
     async #download(tag) {
         const name = isWin ? 'yt-dlp_win.zip' : 'yt-dlp_macos.zip', exe = isWin ? 'yt-dlp.exe' : 'yt-dlp_macos';
         const url = `https://github.com/yt-dlp/yt-dlp/releases/download/${encodeURIComponent(tag)}/`;
-        const get = async (f) => { const r = await this.m.host.fetch(url + f); if (!r.ok) throw new Error(`HTTP ${r.status}`); return Buffer.from(await r.arrayBuffer()); };
+        const get = async (f) => { const r = await this.m.host.fetch(url + f, { signal: AbortSignal.timeout(600e3) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return Buffer.from(await r.arrayBuffer()); };
         const want = (await get('SHA2-256SUMS')).toString().split('\n').find((l) => l.trim().endsWith(' ' + name))?.trim().split(/\s+/)[0].toLowerCase();
         const zip = await get(name);
         if (!want || createHash('sha256').update(zip).digest('hex') !== want) throw new Error('checksum');
@@ -174,46 +185,73 @@ export class Updates {
 
     // ---------- YTD itself ----------
 
-    async checkApp() {
-        if (['installing', 'checking'].includes(this.appState)) return;
-        this.#set({ appState: 'checking' });
-        try {
-            const r = await this.m.host.fetch(FEED, { signal: AbortSignal.timeout(10_000) });
-            if (r.status === 404) return this.#set({ appState: 'upToDate' });             // nothing published yet
-            if (!r.ok) throw new Error(`HTTP ${r.status}`);
-            const f = await r.json();
-            if (!/^\d+(\.\d+)*$/.test(f.version)) throw new Error('bad feed');
-            this.#feed = f;
-            const newer = isNewer(f.version, this.appVersion);
-            this.#set({ appState: newer ? 'available' : 'upToDate', appLatest: newer ? f.version : null });
-            if (newer) await this.#fetchPreview(f.version);
-        } catch { this.#set({ appState: 'failed' }); }
+    /// The feed's manifest, or null when there is nothing for this computer. Throws when it isn't the owner's.
+    async #manifest() {
+        const r = await this.m.host.fetch(FEED, { signal: AbortSignal.timeout(10_000) });
+        if (r.status === 404) return null;                              // nothing published yet
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const feed = await r.json();
+        if (typeof feed.manifest !== 'string' || !signedByOwner(Buffer.from(feed.manifest), feed.edSignature ?? '')) throw new Error('signature');
+        const f = JSON.parse(feed.manifest);
+        if (f.app !== APP_ID || !/^\d+(\.\d+)*$/.test(f.version) || !/^[0-9a-f]{64}$/.test(f.sha256) || !/^https?:/.test(f.url)) throw new Error('bad manifest');
+        const build = isWin ? Number(os.release().split('.')[2]) : Infinity;
+        return f.minBuild && build < f.minBuild ? null : f;
     }
 
-    /// Downloads the installer, checks its signature, waits for downloads to end, then hands over to it.
-    async installApp() {
-        if (!['available', 'installFailed'].includes(this.appState) || !this.#feed) return;
-        this.#set({ appState: 'installing', appError: null });
+    async checkApp() {
+        if (['installing', 'checking'].includes(this.appState)) return;
+        this.#set({ appState: 'checking', appError: null });
         try {
-            const r = await this.m.host.fetch(this.#feed.url);
-            if (!r.ok) throw new Error(L('ההורדה נכשלה', 'the download failed') + ` (HTTP ${r.status})`);
-            const data = Buffer.from(await r.arrayBuffer());
-            if (!signedByOwner(data, this.#feed.edSignature ?? '')) throw new Error(L('החתימה של קובץ העדכון לא תקינה', "the update file's signature doesn't fit"));
-            const dir = path.join(os.tmpdir(), 'YTD-update');
-            await rm(dir, { recursive: true, force: true });
+            const f = this.#feed = await this.#manifest(), newer = !!f && isNewer(f.version, this.appVersion);
+            this.#set({ appState: newer ? 'available' : 'upToDate', appLatest: newer ? f.version : null });
+            if (newer) await this.#fetchPreview(f.version);
+            // the installer was started last time, and yet this is still the old version
+            if (newer && this.unfinished === f.version) this.#set({ appState: 'installFailed', appError: L('העדכון הקודם לא הושלם. ייתכן ש-Windows או האנטי-וירוס חסמו את ההתקנה', "the last update didn't finish. Windows or an antivirus may have blocked the installer") });
+        } catch (e) { console.error('update check:', e.message); this.#set({ appState: 'failed' }); }
+    }
+
+    /// Downloads the installer to disk, checks that it is the one the manifest names, waits for downloads to end, then
+    /// hands over to it. The app closes only once the installer is really running.
+    async installApp() {
+        const f = this.#feed;
+        if (!['available', 'installFailed'].includes(this.appState) || !f) return;
+        this.#set({ appState: 'installing', appError: null, appProgress: 0 });
+        try {
+            const dir = path.join(os.tmpdir(), 'YTD-update'), file = path.join(dir, `YTD-Setup-${f.version}.exe`);
+            await rm(dir, { recursive: true, force: true, maxRetries: 3 });
             await mkdir(dir, { recursive: true });
-            const file = path.join(dir, `YTD-Setup-${this.#feed.version}.exe`);
-            await writeFile(file, data);
+            // a connection that goes silent must not leave the update waiting for ever
+            const silent = new AbortController(), wait = Number(env.YTD_SILENCE) || 60e3;
+            let timer = setTimeout(() => silent.abort(), wait);
+            const r = await this.m.host.fetch(f.url, { signal: silent.signal }).finally(() => clearTimeout(timer));
+            if (!r.ok || !r.body) throw new Error(L('ההורדה נכשלה', 'the download failed') + ` (HTTP ${r.status})`);
+            let got = 0;
+            await pipeline(Readable.fromWeb(r.body), async function* (parts) {
+                timer = setTimeout(() => silent.abort(), wait);
+                try { for await (const p of parts) { clearTimeout(timer); timer = setTimeout(() => silent.abort(), wait); got += p.length; const n = f.size ? Math.min(0.99, Math.floor((got / f.size) * 100) / 100) : 0; if (n !== this.appProgress) this.#set({ appProgress: n }); yield p; } } finally { clearTimeout(timer); }
+            }.bind(this), createWriteStream(file));
+            const whole = async () => { const h = createHash('sha256'); await pipeline(createReadStream(file), h); return h.digest('hex') === f.sha256; };
+            const wrong = () => new Error(L('קובץ העדכון שירד לא תקין', "the update's file isn't the right one"));
+            if (!await whole()) throw wrong();
+            this.#set({ appProgress: 1 });
             while (this.m.hasActive) await sleep(2000);                  // let downloads finish first
             killChildren();
             if (!await toolsFree()) throw new Error(L('הפאנל ב-DaVinci עדיין משתמש ב-YTD. נסה שוב כשיסיים', 'the DaVinci panel is still using YTD. Try again when it is done'));
             if (this.m.hasActive) return this.#set({ appState: 'available' });        // a download began meanwhile
-            if (!signedByOwner(await readFile(file), this.#feed.edSignature)) throw new Error('changed on disk');
+            if (!await whole()) throw wrong();                           // time has passed: still the same file?
             this.m.saveHistory();
             if (!isWin) throw new Error('only on Windows');
-            spawn(file, ['--updated', '/S', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
+            this.m.save('updating', f.version);                          // the next start tells whether it worked
+            await new Promise((resolve, reject) => {
+                const p = spawn(file, ['--updated', '/S', '--force-run'], { detached: true, stdio: 'ignore' });
+                p.once('error', () => reject(new Error(L('Windows או האנטי-וירוס לא נתנו להפעיל את ההתקנה', "Windows or an antivirus didn't let the installer start"))));
+                p.once('spawn', () => { p.unref(); resolve(); });
+            });
             this.m.host.quit();
-        } catch (e) { this.#set({ appState: 'installFailed', appError: e.message }); }
+        } catch (e) {
+            this.m.save('updating', null);
+            this.#set({ appState: 'installFailed', appError: e.name === 'AbortError' ? L('ההורדה נעצרה באמצע', 'the download stopped in the middle') : e.message });
+        }
     }
 
     // ---------- what's new ----------
@@ -258,7 +296,7 @@ export class Updates {
     view() {
         const n = this.notes, all = n.mode === 'preview' ? n.previewAll : notesBetween(this.bundled, null, this.appVersion);
         return { ytState: this.ytState, ytLatest: this.ytLatest, ytVersion: this.version, updating: this.updating,
-                 appState: this.appState, appLatest: this.appLatest, appError: this.appError, appVersion: this.appVersion,
+                 appState: this.appState, appLatest: this.appLatest, appError: this.appError, appProgress: this.appProgress, appVersion: this.appVersion,
                  notes: { mode: n.mode, version: n.version, open: n.open, all: n.all, shown: n.all ? all : n.entries,
                           hasEarlier: all.length > n.entries.length, hasPreview: n.preview.length > 0 }, bundledNotes: this.bundled };
     }
