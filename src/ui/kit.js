@@ -58,12 +58,16 @@ export function Menu({ label, icon, items, cls = 'btn' }) {
     useEffect(() => {
         if (!open) return;
         const away = (e) => { if (e.type === 'keydown' ? e.key === 'Escape' : !box.current.contains(e.target)) setOpen(false); };
-        for (const t of ['pointerdown', 'keydown', 'blur']) window.addEventListener(t, away);
-        const list = box.current.querySelector('.menu'), r = list.getBoundingClientRect();
-        if (r.bottom > innerHeight - 8) list.classList.add('up');
-        if (r.left < 8 || r.right > innerWidth - 8) list.classList.add('flip');
+        for (const t of ['pointerdown', 'keydown', 'blur', 'resize']) window.addEventListener(t, away);
+        // placed on the window itself, so the scrolling area the button sits in never cuts it
+        const list = box.current.querySelector('.menu'), b = box.current.getBoundingClientRect(), w = Math.max(list.offsetWidth, b.width), rtl = document.documentElement.dir === 'rtl';
+        const below = innerHeight - b.bottom - 12, above = b.top - 12, up = list.scrollHeight > below && above > below;
+        const left = Math.max(8, Math.min(innerWidth - 8 - w, rtl ? b.right - w : b.left));
+        Object.assign(list.style, { left: left + 'px', minWidth: b.width + 'px', maxHeight: Math.min(320, up ? above : below) + 'px', ...(up ? { bottom: innerHeight - b.top + 4 + 'px' } : { top: b.bottom + 4 + 'px' }), visibility: 'visible' });
+        const scrolled = (e) => { if (e.target !== list) setOpen(false); };
+        window.addEventListener('scroll', scrolled, true);
         list.querySelector('button')?.focus({ preventScroll: true });
-        return () => { for (const t of ['pointerdown', 'keydown', 'blur']) window.removeEventListener(t, away); };
+        return () => { for (const t of ['pointerdown', 'keydown', 'blur', 'resize']) window.removeEventListener(t, away); window.removeEventListener('scroll', scrolled, true); };
     }, [open]);
     const keys = (e) => {
         const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
