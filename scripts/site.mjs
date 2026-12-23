@@ -87,7 +87,7 @@ export async function runCases(cases, abreast = process.env.CI ? 3 : 4) {
         for (let n; (n = todo.shift());) {
             const t = Date.now(), [env, test] = Array.isArray(cases[n]) ? cases[n] : [{}, cases[n]];
             let a;
-            try { a = await launch({ YTD_LANG: 'en', ...(typeof env === 'function' ? env() : env) }); await test(a); console.log(`✔ ${n} (${((Date.now() - t) / 1000).toFixed(0)}s)`); } catch (e) { bad++; console.log(`✖ ${n}\n  ${String(e.stack ?? e).split('\n').slice(0, 40).join('\n  ')}`); }
+            try { a = await launch({ YTD_LANG: 'en', ...(typeof env === 'function' ? env() : env) }); await test(a); console.log(`✔ ${n} (${((Date.now() - t) / 1000).toFixed(0)}s)`); } catch (e) { bad++; console.log(`✖ ${n}\n  ${String(e.stack ?? e).split('\n').slice(0, 80).join('\n  ')}`); }
             finally { await a?.quit().catch(() => {}); if (a) try { rmSync(a.data, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch (e) { console.log(`  (couldn't clean up after "${n}": ${e.message})`); } }
         }
     }));

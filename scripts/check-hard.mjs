@@ -1,6 +1,7 @@
 // End-to-end check of the real app when things go wrong, and of what is used rarely: recovery, conversion, every ffmpeg
 // recipe, the Advanced options, playlists, updates, installing the panel. Run: node scripts/check-hard.mjs [words…]
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -287,6 +288,11 @@ const cases = {
             const rescued = out(a).find((f) => f.endsWith('.ts'));
             assert.ok(rescued && seconds(at(a, rescued)) > 2, out(a).join('\n') + '\n' + story(state(s)) + '\n' + b.errors.slice(0, 5).join('\n'));
             if (process.platform === 'win32') assert.ok(b.errors.some((l) => l.includes('left behind')), b.errors.slice(0, 5).join('\n'));
+        } catch (e) {
+            // who is still there?
+            const said = b.errors.filter((l) => !/cache/i.test(l)).join('\n');
+            const list = process.platform === 'win32' ? execFileSync('powershell', ['-NoProfile', '-Command', `"the app that was killed: ${a.p.pid}, the new one: ${b.p.pid}"; Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'yt-dlp|ffmpeg|electron|YTD' } | ForEach-Object { "$($_.ProcessId) from $($_.ParentProcessId) $($_.CreationDate.ToString('HH:mm:ss.fff')) $($_.Name) $(([string]$_.CommandLine)[0..260] -join '')" }`]).toString() : '';
+            throw new Error(`${e.message}\n--- the app said\n${said}\n--- running now\n${list}`);
         } finally { await b.quit(); }
     },
     'damaged settings and list': [() => { const d = F('damaged'); mkdirSync(d); writeFileSync(path.join(d, 'settings.json'), '{"language": "en", "kind'); writeFileSync(path.join(d, 'history.json'), '[{"title": "x"'); return { YTD_DATA: d }; }, async (a) => {

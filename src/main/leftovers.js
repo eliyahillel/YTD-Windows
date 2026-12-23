@@ -16,7 +16,7 @@ async function askWindows(script) {
     const dirs = [...new Set([...['yt-dlp', 'ffmpeg'].map((n) => Tools.find(n)).filter(Boolean).map((f) => path.dirname(f)), Tools.updatesDir, Tools.bundledDir])];
     const list = dirs.map((d) => `'${(d + path.sep).replaceAll("'", "''")}'`).join(',');
     const full = `$dirs = @(${list}); $by = @{}
-function All { $script:by = @{}; $a = @(Get-CimInstance Win32_Process); foreach ($p in $a) { $script:by[[int64]$p.ProcessId] = $p }; $a }
+function All { $script:by = @{}; $a = @(); for ($t = 0; $t -lt 5 -and $a.Count -lt 5; $t++) { if ($t) { Start-Sleep 1 }; $a = @(Get-CimInstance Win32_Process) }; foreach ($p in $a) { $script:by[[int64]$p.ProcessId] = $p }; $a }
 function Ours($p) { if ($p.ExecutablePath) { foreach ($d in $dirs) { if ($p.ExecutablePath.StartsWith($d, 'OrdinalIgnoreCase')) { return $true } } }; $false }
 function Left($p) {
     if (-not (Ours $p)) { return $false }
