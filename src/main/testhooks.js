@@ -21,6 +21,7 @@ export function run({ m, win, settingsWin, openSettings, leave, writeFileSync })
     if (!process.env.YTD_TESTPORT) return;
     const wire = connect(Number(process.env.YTD_TESTPORT), '127.0.0.1');
     wire.on('error', () => {});
+    wire.on('close', () => process.exit(0));            // the script that started this run is gone
     createInterface({ input: wire }).on('error', () => {}).on('line', async (line) => {
         let r;
         const s = JSON.parse(line);
