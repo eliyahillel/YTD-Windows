@@ -43,5 +43,6 @@ async function set(he, theme) {
         await a.shot(n('8-settings-end'), 'settings');
     } finally { await a.quit(); }
 }
-await Promise.all([set(true, 'light'), set(true, 'dark'), set(false, 'light'), set(false, 'dark')]);
+const all = [[true, 'light'], [true, 'dark'], [false, 'light'], [false, 'dark']];
+if (process.env.YTD_SHOW) for (const x of all) await set(...x); else await Promise.all(all.map((x) => set(...x)));       // windows on screen would cover each other
 console.log('✓', dir);

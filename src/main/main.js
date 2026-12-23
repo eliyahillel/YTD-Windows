@@ -20,6 +20,7 @@ if (isWin) app.setAppUserModelId('com.eliyahillel.ytd.windows');
 const background = process.argv.includes('--background');        // started by the DaVinci panel: stay out of the way
 const linkIn = (argv) => argv.slice(1).find(looksLikeURL);
 if (isTest && !isWin) app.setActivationPolicy('accessory');        // test runs never take the focus or a place in the Dock
+if (isTest && isWin) { app.disableHardwareAcceleration(); app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion'); }      // so covered test windows can be photographed
 if (!isTest && !app.requestSingleInstanceLock()) app.exit(0);
 
 const ui = path.join(import.meta.dirname, '..', 'ui');

@@ -1,12 +1,14 @@
 # Checks the app on a real Windows: the logic, whole downloads, the installer, and pictures of every screen.
 name: Windows
 on:
-  push: { branches: [main] }
+  push: { branches: [main], paths-ignore: ['**.md', '.github/**'] }
   workflow_dispatch:
+    inputs: { pictures: { description: Only the pictures, type: boolean, default: false } }
 concurrency: { group: windows, cancel-in-progress: true }
 permissions: { contents: read }
 jobs:
   app:
+    if: ${{ !inputs.pictures }}
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -43,9 +45,9 @@ jobs:
         timeout-minutes: 3
       - run: npm run dist
         env: { YTD_FAST: 1 }
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.pictures }}
       - run: node scripts/check-installer.mjs
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.pictures }}
         timeout-minutes: 5
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
