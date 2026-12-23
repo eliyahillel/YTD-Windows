@@ -12,7 +12,8 @@ import path from 'node:path';
 import { L } from '../core/lang.js';
 import { isNewer } from '../core/text.js';
 import { env, isTest, isWin } from './env.js';
-import { runProcess } from './run.js';
+import { toolsFree } from './leftovers.js';
+import { killChildren, runProcess } from './run.js';
 import { Tools } from './tools.js';
 
 export const APP_REPO = 'eliyahillel/YTD-Windows';
@@ -204,6 +205,9 @@ export class Updates {
             const file = path.join(dir, `YTD-Setup-${this.#feed.version}.exe`);
             await writeFile(file, data);
             while (this.m.hasActive) await sleep(2000);                  // let downloads finish first
+            killChildren();
+            if (!await toolsFree()) throw new Error(L('הפאנל ב-DaVinci עדיין משתמש ב-YTD. נסה שוב כשיסיים', 'the DaVinci panel is still using YTD. Try again when it is done'));
+            if (this.m.hasActive) return this.#set({ appState: 'available' });        // a download began meanwhile
             if (!signedByOwner(await readFile(file), this.#feed.edSignature)) throw new Error('changed on disk');
             this.m.saveHistory();
             if (!isWin) throw new Error('only on Windows');

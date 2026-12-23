@@ -8,7 +8,8 @@ import path from 'node:path';
 import { launch } from './drive.mjs';
 
 // on Windows the app's own ffmpeg does the checking too
-if (process.platform === 'win32') process.env.Path = path.resolve(import.meta.dirname, '../vendor/win-x64/bin') + ';' + process.env.Path;
+const own = process.env.YTD_EXE ? path.join(path.dirname(process.env.YTD_EXE), 'resources', 'tools', 'bin') : path.resolve(import.meta.dirname, '../vendor/win-x64/bin');
+if (process.platform === 'win32') process.env.PATH = own + ';' + (process.env.PATH ?? process.env.Path);
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'ytd-check-'));
 /// A file of the site, or a place for a test's own files.
@@ -30,6 +31,16 @@ export const goLive = async () => {
     while (!existsSync(F('live/live2.ts'))) await sleep(200);
 };
 
+/// The same in VP9, with a list that names its codecs, like a big live stream's.
+let makerVP9 = null;
+export const goLiveVP9 = async () => {
+    mkdirSync(F('livevp9'), { recursive: true });
+    writeFileSync(F('livevp9', 'master.m3u8'), '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=320x180,FRAME-RATE=25,CODECS="vp09.00.11.08,mp4a.40.2"\nlive.m3u8\n');
+    makerVP9 ??= spawn('ffmpeg', ['-v', 'quiet', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25', '-f', 'lavfi', '-i', 'sine=440', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-g', '25', '-c:a', 'aac',
+        '-f', 'hls', '-hls_segment_type', 'fmp4', '-hls_fmp4_init_filename', 'init.mp4', '-hls_time', '1', '-hls_list_size', '6', '-hls_flags', 'delete_segments', 'live.m3u8'], { stdio: 'inherit', cwd: F('livevp9') });
+    while (!existsSync(F('livevp9', 'live2.m4s'))) await sleep(200);
+};
+
 const types = { '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.html': 'text/html; charset=utf-8', '.jpg': 'image/jpeg', '.xml': 'application/rss+xml; charset=utf-8', '.json': 'application/json' };
 /// Pages made by a test: address → (request number, response) => handled?
 export const pages = new Map();
@@ -41,7 +52,7 @@ const server = createServer((q, r) => {
     const u = new URL(q.url, 'http://x'), name = path.basename(u.pathname), n = (hits.get(u.pathname) ?? 0) + 1;
     hits.set(u.pathname, n);
     if (pages.get(u.pathname)?.(n, r, q)) return;
-    const as = ['flaky.mp4', 'slow.mp4', 'stall.mp4', 'busy.mp4', 'down.mp4'].includes(name) ? 'movie.mp4' : name.startsWith('live') ? 'live/' + name : u.pathname.startsWith('/vp9/') ? 'vp9/' + name : name, f = F(as);
+    const as = ['flaky.mp4', 'slow.mp4', 'stall.mp4', 'busy.mp4', 'down.mp4'].includes(name) ? 'movie.mp4' : u.pathname.startsWith('/livevp9/') ? 'livevp9/' + name : name.startsWith('live') ? 'live/' + name : u.pathname.startsWith('/vp9/') ? 'vp9/' + name : name, f = F(as);
     if (!existsSync(f)) { r.writeHead(404); return r.end(); }
     const data = readFileSync(f), m = /bytes=(\d+)-(\d*)/.exec(q.headers.range ?? ''), from = m ? +m[1] : 0, to = m?.[2] ? Math.min(+m[2], data.length - 1) : data.length - 1;
     r.writeHead(m ? 206 : 200, { 'content-type': types[path.extname(name)] ?? 'video/mp4', 'accept-ranges': 'bytes', 'content-length': to - from + 1, ...(m && { 'content-range': `bytes ${from}-${to}/${data.length}` }) });
@@ -80,7 +91,7 @@ export async function runCases(cases, abreast = process.env.CI ? 3 : 4) {
             finally { await a?.quit().catch(() => {}); if (a) try { rmSync(a.data, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch (e) { console.log(`  (couldn't clean up after "${n}": ${e.message})`); } }
         }
     }));
-    if (maker) { const e = new Promise((r) => maker.once('exit', r)); maker.kill('SIGKILL'); await e; }
+    for (const p of [maker, makerVP9]) if (p) { const e = new Promise((r) => p.once('exit', r)); p.kill('SIGKILL'); await e; }
     server.closeAllConnections();
     server.close();
     try { rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch {}

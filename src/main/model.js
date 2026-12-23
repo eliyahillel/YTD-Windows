@@ -11,7 +11,7 @@ import { newOptions, plainNames } from '../core/options.js';
 import { channelTab, looksDegraded, playlistInfo, sameVideoLink, videoInfo } from '../core/info.js';
 import { dataDir, env, isTest, isWin, shortHome } from './env.js';
 import { Tools } from './tools.js';
-import { killTree, runProcess, running } from './run.js';
+import { killChildren, killTree, runProcess, running } from './run.js';
 import { browserName, dropCookieFile, firefoxCookies, firefoxProfiles, installedBrowsers, ownWindow, writeCookieFile } from './cookies.js';
 import * as signin from './signin.js';
 import { detectEncoder } from './encoders.js';
@@ -513,8 +513,7 @@ export class Model {
     killAll() {
         this.saveHistory();
         this.bridge?.quitting();
-        for (const p of this.#fetchProcs) killTree(p, { sync: true });
-        for (const j of this.jobs) killTree(j.process, { sync: true });
+        killChildren();
         signin.closeSignIn();
     }
 

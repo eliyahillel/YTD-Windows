@@ -1,0 +1,52 @@
+# A dress rehearsal for a computer that has nothing on it: only the kit (scripts/kit.mjs), and only what comes with Windows
+# on the PATH. First as it is, then from a folder and a temporary folder with Hebrew names and spaces.
+name: Rehearsal
+on:
+  workflow_dispatch:
+    inputs:
+      os: { description: Machines (JSON list), default: '["windows-2022", "windows-2025"]' }
+      times: { description: How many times to run everything, default: '2' }
+permissions: { contents: read }
+jobs:
+  kit:
+    strategy:
+      fail-fast: false
+      matrix: { os: "${{ fromJSON(inputs.os) }}" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults: { run: { shell: cmd } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - uses: actions/cache@v6
+        with: { path: vendor, key: "vendor-${{ hashFiles('scripts/vendor.mjs') }}" }
+      - run: npm run vendor
+      - run: npm run dist && node scripts/kit.mjs && move dist\kit C:\kit
+        env: { YTD_FAST: 1 }
+      - name: The kit, on a bare computer
+        timeout-minutes: 25
+        env: { PATH: 'C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0', CI: '1' }
+        run: |
+          cd /d C:\kit
+          for /L %%i in (1,1,${{ inputs.times }}) do (
+            echo ########## round %%i
+            call run.cmd
+            if errorlevel 1 exit /b 1
+          )
+      - name: The same from Hebrew folders with spaces
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env: { PATH: 'C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0', CI: '1' }
+        run: |
+          chcp 65001 >nul
+          mkdir "C:\שם משתמש\זמני"
+          xcopy /E /I /Q "%LOCALAPPDATA%\Programs\ytd" "C:\שם משתמש\תוכנות שלי\ytd"
+          xcopy /E /I /Q C:\kit\scripts "C:\שם משתמש\ערכה\scripts"
+          copy C:\kit\run.cmd "C:\שם משתמש\ערכה\run.cmd"
+          set "TEMP=C:\שם משתמש\זמני"
+          set "TMP=C:\שם משתמש\זמני"
+          set "YTD_EXE=C:\שם משתמש\תוכנות שלי\ytd\YTD.exe"
+          cd /d "C:\שם משתמש\ערכה"
+          call run.cmd

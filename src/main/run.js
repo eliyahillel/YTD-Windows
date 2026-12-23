@@ -20,6 +20,7 @@ export function lineReader(handler) {
     return { feed: (d) => eat(dec.write(d)), flush: () => { eat(dec.end()); const l = held.join(''); held = []; if (l) handler(l); } };
 }
 
+const children = new Set();                // everything started here that is still running
 export const running = (p) => !!p && p.exitCode === null && p.signalCode === null;
 
 /// Runs a program to its end → { status, out, err }. `captureOut: false` for long downloads that stream through
@@ -36,8 +37,9 @@ export function runProcess(exe, args, { captureOut = true, maxErr = 512 * 1024, 
         const e = lineReader((l) => { err += l + '\n'; if (err.length > maxErr) err = err.slice(-maxErr / 2); onLine?.(l, true); });
         p.stdout.on('data', o.feed);
         p.stderr.on('data', e.feed);
-        p.on('error', (x) => { err += String(x.message); end(-1); });
-        p.on('close', (code) => { o.flush(); e.flush(); end(code ?? -1); });
+        p.on('error', (x) => { children.delete(p); err += String(x.message); end(-1); });
+        children.add(p);
+        p.on('close', (code) => { children.delete(p); o.flush(); e.flush(); end(code ?? -1); });
         if (p.pid) started?.(p);
     });
 }
@@ -55,6 +57,9 @@ export function killTree(p, { sync = false } = {}) {
     spawnSync('/usr/bin/pkill', ['-TERM', '-P', String(p.pid)]);
     p.kill('SIGTERM');
 }
+
+/// Stops everything that is still running, small helpers too: a program of YTD's that is in use would block an update.
+export function killChildren() { for (const p of children) killTree(p, { sync: true }); }
 
 /// Asks a program to finish cleanly, as Ctrl+C would: a live recording closes its file properly.
 /// Windows has no signals between programs, so a small helper joins the program's (hidden) console and presses it there.

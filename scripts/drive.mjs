@@ -5,12 +5,12 @@ import { createServer } from 'node:net';
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import electron from 'electron';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/// `exe`: an installed copy to run instead of the source folder.
-export async function launch(env = {}, exe = null) {
+/// `exe`: an installed copy to run instead of the source folder (also through YTD_EXE).
+export async function launch(env = {}, exe = process.env.YTD_EXE || null) {
+    const electron = exe ? null : (await import('electron')).default;
     const data = env.YTD_DATA ?? mkdtempSync(path.join(os.tmpdir(), 'ytd-win-test-'));
     const server = createServer(), wire = new Promise((r) => server.once('connection', r));
     await new Promise((r) => server.listen(0, '127.0.0.1', r));

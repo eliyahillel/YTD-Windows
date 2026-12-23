@@ -1,7 +1,7 @@
 // The download engine: yt-dlp's arguments, its progress, checking the finished file, recovering from failures,
 // and the optional ffmpeg step at the end. `m` is the app model (model.js).
 import { existsSync, statSync } from 'node:fs';
-import { mkdir, readFile, readdir, rename, rm, rmdir, stat, statfs, unlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, rename, rm, rmdir, stat, statfs, unlink, utimes, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { L } from '../core/lang.js';
@@ -9,7 +9,7 @@ import { asciiName, fileSize, formatTime, isYouTube } from '../core/text.js';
 import { MTIME_FLAG, hebrewToo, shellJoin } from '../core/advanced.js';
 import { classify, friendlyError } from '../core/errors.js';
 import { changesLength, extraArgs, hasExtras, needsConversion, optionArgs, overriddenExtension, overridesFormat, plainNames, wantsUploadDate } from '../core/options.js';
-import { formatsUnknown, sameVideoLink, videoInfo } from '../core/info.js';
+import { formatsUnknown, recordsInMpegts, sameVideoLink, videoInfo } from '../core/info.js';
 import { cutSrt } from '../core/srt.js';
 import { env, isWin, shortHome } from './env.js';
 import { Tools } from './tools.js';
@@ -21,7 +21,11 @@ import { detectEncoder } from './encoders.js';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const exists = (p) => !!p && existsSync(p);
 const sizeOf = (p) => { try { return statSync(p).size; } catch { return 0; } };
-const madeBefore = (p, t) => { try { const s = statSync(p); return Math.max(s.mtimeMs, s.birthtimeMs) < t; } catch { return false; } };
+/// Was this file made by the attempt that is running now? (USB drives keep times in steps of two seconds, so a file the
+/// download just before finished could look like it: YTD's own list tells those apart.)
+function ownFile(m, job, p) {
+    try { const s = statSync(p); return Math.max(s.mtimeMs, s.birthtimeMs) >= job.attemptAt - 2000 && !m.jobs.some((j) => j !== job && j.output === p); } catch { return false; }
+}
 const stem = (p) => { const x = path.parse(p); return path.join(x.dir, x.name); };
 const jobDir = (m, job) => path.join(job.outDir ?? m.s.outputDir, ...(job.folder ? [job.folder] : []));
 const cookiesActive = (m, job) => !!m.s.cookiesBrowser && !job.fix.noCookies;
@@ -68,7 +72,7 @@ export function buildArgs(m, job, { attempt = 1, cookies = [], hw = 'cpu', win =
     if (step === 3) a.push('--force-ipv4', '--extractor-args', signedIn ? 'youtube:player_client=default,tv,web_safari,mweb' : 'youtube:player_client=tv_simply,android_vr,mweb');
     if (job.fix.forceOverwrite) a.push('--force-overwrites');
     const o = job.fix.noEmbed ? { ...job.opts, embed: false } : job.opts;
-    a.push(...optionArgs(o, { softwareEncode: job.fix.softwareEncode, isLive: job.info.isLive, hw }));
+    a.push(...optionArgs(o, { softwareEncode: job.fix.softwareEncode, isLive: job.info.isLive, hw, mpegts: recordsInMpegts(job.info, o) }));
     if (job.range && !job.info.isLive) {
         const [s, e] = job.range;
         // the whole video's chapters don't belong in a clip: players would show it as long as the video
@@ -148,7 +152,7 @@ function handleLine(m, job, line, isErr) {
         // on the case; stop here and decide ourselves, before anything is touched.
         // (A short download can be over before this line is read: a file made since the attempt began is its own.)
         const target = finalPath(job);
-        if (!job.fix.forceOverwrite && !job.qualityAbort && !job.existingFile && madeBefore(target, job.attemptAt)) {
+        if (!job.fix.forceOverwrite && !job.qualityAbort && !job.existingFile && exists(target) && !ownFile(m, job, target)) {
             job.existingFile = target;
             stop(job);
         }
@@ -479,12 +483,19 @@ async function tidySubs(job) {
     }
 }
 
+async function readHead(file) {
+    const h = await open(file).catch(() => null), b = Buffer.alloc(1);
+    try { await h?.read(b, 0, 1, 0); } catch {} finally { await h?.close(); }
+    return b;
+}
 /// A recording cut short by a crash or a power loss is still on disk as a working file: give it a name that opens.
 async function rescueRecording(job) {
     for (const f of await workFiles(job)) {
         if (!f.rest.endsWith('.part') || sizeOf(f.file) < 2048) continue;
+        // MPEG-TS starts with a "G"; the other way of recording is MP4
+        const ext = (await readHead(f.file))[0] === 0x47 ? 'ts' : 'mp4';
         let n = 1, to;
-        do { to = `${stem(job.basePath)} (${L('חלק', 'part')} ${n++}).ts`; } while (exists(to));
+        do { to = `${stem(job.basePath)} (${L('חלק', 'part')} ${n++}).${ext}`; } while (exists(to));
         for (let i = 0; ; i++) {
             try { await rename(f.file, to); job.note(`kept the earlier recording as ${to}`); break; } catch (e) {
                 if (i === 6) { job.note(`couldn't keep the earlier recording: ${e.message}`); break; }

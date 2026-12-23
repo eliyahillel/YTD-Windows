@@ -31,16 +31,26 @@ mkdirSync(path.join(process.env.LOCALAPPDATA, 'YTD', 'signin', 'chrome'), { recu
 const key = generateKeyPairSync('ed25519'), data = readFileSync(setup), signature = sign(null, data, key.privateKey).toString('base64');
 const server = createServer((q, r) => { if (q.url === '/update.json') r.end(JSON.stringify({ version: '9.9.9', url: `http://127.0.0.1:${server.address().port}/setup.exe`, edSignature: signature })); else if (q.url === '/setup.exe') r.end(data); else { r.writeHead(404); r.end(); } });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const before = statSync(exe).ctimeMs;
-const old = await launch({ YTD_LANG: 'en', YTD_NOUPDATE: '', YTD_FEED: `http://127.0.0.1:${server.address().port}/update.json`, YTD_UPDATEKEY: key.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64') }, exe);
-await old.until((x) => x.updates.appState === 'available', 40_000);
-t = Date.now();
-old.act('installApp').catch(() => {});                    // (the app is gone before it can answer)
-await new Promise((r) => (old.p.exitCode !== null ? r() : old.p.once('exit', r)));
-console.log(`✔ the app checked the update's signature and handed over (${((Date.now() - t) / 1000).toFixed(0)}s)`);
-for (let i = 0; i < 60 && !count(); i++) await sleep(1000);
-assert.ok(count(), 'the app opens again after an update');
-assert.ok(statSync(exe).ctimeMs > before, 'its files are new');
+const feed = { YTD_LANG: 'en', YTD_NOUPDATE: '', YTD_FEED: `http://127.0.0.1:${server.address().port}/update.json`, YTD_UPDATEKEY: key.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64') };
+/// `busy`: another program (the panel in DaVinci) is using YTD's ffmpeg for a while when the update is asked for.
+async function update(name, busy = 0) {
+    const before = statSync(exe).ctimeMs, old = await launch(feed, exe);
+    await old.until((x) => x.updates.appState === 'available', 60_000);
+    const other = busy && spawn(path.join(path.dirname(exe), 'resources', 'tools', 'bin', 'ffmpeg.exe'), ['-v', 'quiet', '-re', '-f', 'lavfi', '-i', 'testsrc2', '-t', String(busy), '-f', 'null', '-'], { stdio: 'ignore' });
+    const t = Date.now(), took = () => `${((Date.now() - t) / 1000).toFixed(0)}s`;
+    old.act('installApp').catch(() => {});                    // (the app is gone before it can answer)
+    await new Promise((r) => (old.p.exitCode !== null ? r() : old.p.once('exit', r)));
+    console.log(`  ${name}: signature checked and handed over (${took()})`);
+    for (let i = 0; i < 150 && !count(); i++) await sleep(1000);
+    if (!count()) console.log(execFileSync('tasklist', ['/FO', 'CSV', '/NH']).toString().split('\n').filter((l) => /setup|ffmpeg|yt-dlp|deno|uninst|Un_/i.test(l)).join('\n') || '  (no installer is running)');
+    assert.ok(count(), 'the app opens again after an update');
+    assert.ok(statSync(exe).ctimeMs > before, 'its files are new');
+    console.log(`✔ ${name}: updated in place and opened again (${took()})`);
+}
+const stopApp = async () => { execFileSync('taskkill', ['/IM', 'YTD.exe', '/F', '/T'], { stdio: 'ignore' }); await sleep(2000); };
+await update('an update right after opening');            // the check for a fast encoder is still running then
+await stopApp();
+await update('an update while DaVinci uses the ffmpeg', 25);
 server.close();
 // this one runs like a user's: with real settings, clipboard and dialogs
 const info = path.join(process.env.APPDATA, 'YTD', 'app.json');
@@ -48,7 +58,7 @@ await sleep(8000);
 const title = () => execFileSync('tasklist', ['/V', '/FI', 'IMAGENAME eq YTD.exe', '/FO', 'CSV', '/NH']).toString();
 assert.ok(count() && existsSync(info), 'still open after a few seconds');
 assert.ok(/"YTD"/.test(title()) && !/error/i.test(title()), title());
-console.log(`✔ an update in place reopens the app (${((Date.now() - t) / 1000).toFixed(0)}s)`);
+console.log('✔ it runs with real settings, clipboard and dialogs');
 // what an update must leave alone and a removal must take away
 const account = path.join(process.env.LOCALAPPDATA, 'YTD', 'signin'), panel = path.join(process.env.PROGRAMDATA, 'Blackmagic Design', 'DaVinci Resolve', 'Support', 'Workflow Integration Plugins', 'com.eliyahillel.ytd');
 assert.ok(existsSync(account), 'the sign-in profile survives an update');

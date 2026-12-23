@@ -108,6 +108,10 @@ test('options → arguments', () => {
     assert.ok(O.optionArgs(O.newOptions({ subs: true, subTracks: ['iw', 'en-GB'] })).includes('iw,en-GB,-live_chat')); assert.ok(O.optionArgs(O.newOptions({ subs: true })).some((a) => a.includes('iw')));
     eq(A.hebrewToo(['--sub-langs', 'he,en', '-r', '5M', '--sub-langs=he']), ['--sub-langs', 'he,iw,en', '-r', '5M', '--sub-langs=he,iw']);
     for (const [extra, ext] of [[['--merge-output-format', 'mkv'], 'mkv'], [['--remux-video=mov'], 'mov'], [['-t', 'mp3'], 'mp3'], [['-tmp3'], 'mp3'], [['-t', 'sleep'], null], [['--merge-output-format', 'webm', '--remux-video', 'mkv'], 'mkv'], [['-x', '--audio-format', 'opus'], 'opus'], [null, null]]) eq(O.overriddenExtension(O.newOptions({ extra })), ext);
+    eq(O.needsConversion({ ...full, extra: ['-f', '137'] }), false, 'picked streams stay as they are');
+    const vp9 = I.videoInfo(yt, 'u'), h264only = I.videoInfo({ formats: [yt.formats[0]] }, 'u');
+    eq([I.recordsInMpegts(vp9, O.newOptions({ codec: 'vp9' })), I.recordsInMpegts(vp9, O.newOptions({ maxHeight: 1080, maxH264: 1080, videoMax: 2160 })), I.recordsInMpegts(vp9, full), I.recordsInMpegts(h264only, O.newOptions({ codec: 'av1' }))], [false, true, false, true]);
+    assert.ok(O.optionArgs(O.newOptions({ codec: 'vp9' }), { isLive: true, mpegts: false }).join(' ').includes('--no-hls-use-mpegts'));
     // "Merge into" also decides where a converted video goes, when H.264 can live there
     for (const [m, ext] of [['mkv', 'mkv'], ['webm', 'mp4']]) { const o = { ...full, extra: ['--merge-output-format', m] }, a = O.optionArgs(o); eq([O.overriddenExtension(o), a[a.indexOf('--recode-video') + 1]], [ext, ext]); assert.notEqual(a[a.indexOf('--merge-output-format') + 1], ext, 'or yt-dlp would skip the conversion'); eq(O.extraArgs(o), []); }
     for (const [t, yes] of [['-t mp3', 1], ['-tmp3', 1], ['--preset-alias=aac', 1], ['-f137+140', 1], ['--format=22', 1], ['-t sleep', 0], ['-r 5M', 0], ['--sub-langs en', 0]]) eq(O.overridesFormat(O.newOptions({ extra: A.parseYtdlpArgs(t).args })), !!yes, t);

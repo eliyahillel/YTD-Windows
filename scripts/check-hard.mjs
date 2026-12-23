@@ -5,7 +5,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { launch } from './drive.mjs';
-import { F, at, ended, ff, get, goLive, out, pages, probe, runCases, seconds, site, sleep, stallSoon, story } from './site.mjs';
+import { F, at, ended, ff, get, goLive, goLiveVP9, out, pages, probe, runCases, seconds, site, sleep, stallSoon, story } from './site.mjs';
 
 const video = (f) => probe(f).streams.find((s) => s.codec_type === 'video' && !s.disposition.attached_pic), audio = (f) => probe(f).streams.find((s) => s.codec_type === 'audio');
 const state = (s, i = 0) => s.jobs[i];
@@ -20,9 +20,13 @@ process.chdir(F('vp9'));             // relative names: ffmpeg on Windows loses 
 ff('-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30:d=6', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-b:v', '1M', '-g', '60', '-f', 'hls', '-hls_segment_type', 'fmp4', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_fmp4_init_filename', 'v9.mp4', 'v9.m3u8');
 ff('-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=30:d=6', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '60', '-f', 'hls', '-hls_segment_type', 'fmp4', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_fmp4_init_filename', 'v264.mp4', 'v264.m3u8');
 ff('-f', 'lavfi', '-i', 'sine=440:d=6', '-c:a', 'aac', '-f', 'hls', '-hls_segment_type', 'fmp4', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_fmp4_init_filename', 'a.mp4', 'a.m3u8');
-process.chdir(import.meta.dirname);
+
 writeFileSync(F('vp9', 'both.m3u8'), `#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="main",DEFAULT=YES,URI="a.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,FRAME-RATE=30,CODECS="avc1.42c01e,mp4a.40.2",AUDIO="a"\nv264.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720,FRAME-RATE=30,CODECS="vp09.00.31.08,mp4a.40.2",AUDIO="a"\nv9.m3u8\n`);
+// the same picture as one ready-made file with its sound, which yt-dlp has nothing to join
+ff('-i', 'v9.m3u8', '-i', 'a.m3u8', '-map', '0:v', '-map', '1:a', '-c', 'copy', '-f', 'hls', '-hls_segment_type', 'fmp4', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_fmp4_init_filename', 'one.mp4', 'one-v.m3u8');
+writeFileSync(F('vp9', 'one.m3u8'), '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720,FRAME-RATE=30,CODECS="vp09.00.31.08,mp4a.40.2"\none-v.m3u8\n');
 const hls = 'vp9/both.m3u8';
+process.chdir(import.meta.dirname);
 // a playlist: three videos (and one of 60)
 const feed = (n) => (_n, r) => { r.writeHead(200, { 'content-type': 'application/rss+xml; charset=utf-8' }); r.end(`<?xml version="1.0"?><rss version="2.0"><channel><title>רשימה: טיול / 2026?</title>${Array.from({ length: n }, (_, i) => `<item><title>Part ${i + 1}</title><link>${site}p${i + 1}/other.mp4</link></item>`).join('')}</channel></rss>`); return true; };
 pages.set('/three.xml', feed(3));
@@ -107,6 +111,27 @@ const cases = {
         await get(a, hls);
         s = await ended(a);
         assert.ok(path.basename(state(s).output).includes('VP9]'), story(state(s)));
+    },
+    async 'one ready-made VP9 file: converted too'(a) {
+        await a.act('set', 'maxHeight', 720);
+        for (const [merge, ext] of [['', '.mp4'], ['mkv', '.mkv']]) {
+            await a.act('advValue', 'merge', merge);
+            await get(a, 'vp9/one.m3u8');
+            const s = await ended(a, merge ? 2 : 1), j = state(s);
+            assert.deepEqual([j.state, video(j.output)?.codec_name, path.extname(j.output)], ['done', 'h264', ext], story(j));
+        }
+    },
+    async 'a live stream in VP9'(a) {
+        await goLiveVP9();
+        await a.act('set', 'codec', 'vp9');
+        await get(a, 'livevp9/master.m3u8');
+        let s = await a.until((x) => state(x)?.detail.startsWith('Recording'), 30_000);
+        assert.ok(state(s).isLive);
+        await sleep(7000);
+        await a.act('cancel', state(s).id);
+        s = await ended(a);
+        const j = state(s);
+        assert.ok(j.state === 'done' && video(j.output)?.codec_name === 'vp9' && audio(j.output) && seconds(j.output) > 3, story(j));
     },
     'a fast encoder that fails': [{ YTD_FAULT: 'convert' }, async (a) => {
         await a.act('set', 'maxHeight', 720);
@@ -306,10 +331,11 @@ const cases = {
         await a.act('installPlugin');
         s = await a.state();
         assert.deepEqual([s.plugin.installed, s.plugin.note], [true, null]);
-        const want = [...readdirSync(path.resolve(import.meta.dirname, '../panel')), 'WorkflowIntegration.node', '.ytd-stamp'].sort();
+        const panel = process.env.YTD_EXE ? path.join(path.dirname(process.env.YTD_EXE), 'resources', 'panel') : path.resolve(import.meta.dirname, '../panel');
+        const want = [...readdirSync(panel), 'WorkflowIntegration.node', '.ytd-stamp'].sort();
         assert.deepEqual(readdirSync(dir).sort(), want);
         const hash = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
-        assert.equal(hash(path.join(dir, 'icon.png')), hash(path.resolve(import.meta.dirname, '../panel/icon.png')));
+        assert.equal(hash(path.join(dir, 'icon.png')), hash(path.join(panel, 'icon.png')));
         assert.ok(readFileSync(path.join(dir, 'manifest.xml'), 'utf8').includes(`<Version>${s.updates.appVersion}</Version>`));
         writeFileSync(path.join(dir, 'left-over.js'), 'old');           // a file an older version had
         await a.act('installPlugin');

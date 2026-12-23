@@ -42,25 +42,24 @@ function extraValue(o, flag) {
     const ex = o.extra || [], i = ex.findLastIndex((a) => a === flag || a.startsWith(flag + '='));
     return i < 0 ? null : (ex[i] === flag ? ex[i + 1] ?? '' : ex[i].slice(flag.length + 1)).split('/')[0].toLowerCase() || null;
 }
-/// The parameters that join yt-dlp's command. With a conversion, "Merge into" has already decided its file type; given to
-/// yt-dlp as well, it would make the file look converted before it is.
+/// The parameters that join yt-dlp's command. A conversion has already taken the file type chosen in Advanced into account;
+/// given to yt-dlp as well, it would make the file look converted before it is.
 export function extraArgs(o, isLive = false) {
-    const ex = o.extra ?? [], out = [];
-    if (!needsConversion(o) || o.exactCut || isLive || overridesFormat(o)) return [...ex];
-    for (let i = 0; i < ex.length; i++) { if (ex[i] === '--merge-output-format') i++; else if (!ex[i].startsWith('--merge-output-format=')) out.push(ex[i]); }
-    return out;
+    const ex = o.extra ?? [], flags = ['--merge-output-format', '--remux-video', '--recode-video'];
+    if (!needsConversion(o) || o.exactCut || isLive) return [...ex];
+    return ex.filter((a, i) => !flags.includes(a) && !flags.includes(ex[i - 1]) && !flags.some((f) => a.startsWith(f + '=')));
 }
-/// The file type a conversion to H.264 ends in: the one chosen in "Merge into", when H.264 can live there.
+/// The file type a conversion to H.264 ends in: MP4, or the MKV/MOV asked for in Advanced.
 function convertedTo(o) {
-    const m = extraValue(o, '--merge-output-format');
-    return ['mkv', 'mov', 'mp4'].includes(m) ? m : 'mp4';
+    const t = extraValue(o, '--remux-video') ?? extraValue(o, '--recode-video') ?? extraValue(o, '--merge-output-format');
+    return ['mkv', 'mov'].includes(t) ? t : 'mp4';
 }
 
 /// Output container overridden in Advanced, if any.
 export function overriddenExtension(o) {
     const ex = o.extra || [], forced = extraValue(o, '--remux-video') ?? extraValue(o, '--recode-video'), merged = extraValue(o, '--merge-output-format');
-    if (forced) return forced;
-    if (merged) return needsConversion(o) && !o.exactCut ? convertedTo(o) : merged;
+    if ((forced || merged) && needsConversion(o) && !o.exactCut) return convertedTo(o);
+    if (forced || merged) return forced ?? merged;
     // "-t mp3" and "-x --audio-format mp3" also decide the file's type
     const after = (...f) => { const i = ex.findIndex((a) => f.includes(flagName(a))); return i < 0 ? null : ex[i].includes('=') ? ex[i].split('=')[1] : ex[i + 1] ?? null; };
     const preset = { mp3: 'mp3', aac: 'm4a', mp4: 'mp4', mkv: 'mkv' }[after('-t', '--preset-alias') ?? ex.find((a) => /^-t\w/.test(a))?.slice(2)];
@@ -78,7 +77,8 @@ export function targetHeight(o) {
     if (o.videoMax != null) return Math.min(o.maxHeight === 0 ? Infinity : o.maxHeight, o.videoMax);
     return o.maxHeight === 0 ? null : o.maxHeight;
 }
-export const needsConversion = (o) => o.kind === 'video' && o.codec === 'h264' && (targetHeight(o) ?? Infinity) > o.maxH264;
+/// (Streams picked in Advanced are kept as they are.)
+export const needsConversion = (o) => o.kind === 'video' && o.codec === 'h264' && !overridesFormat(o) && (targetHeight(o) ?? Infinity) > o.maxH264;
 
 export function optionsSummary(o, isLive = false) {
     const p = [];
@@ -99,7 +99,8 @@ export function optionsSummary(o, isLive = false) {
 }
 
 /// yt-dlp arguments for the choices. `hw`: this computer's fast encoder (see core/advanced.js).
-export function optionArgs(o, { softwareEncode = false, isLive = false, hw = 'cpu' } = {}) {
+/// `mpegts`: how a live stream is written while it is recorded (see `recordsInMpegts` in info.js).
+export function optionArgs(o, { softwareEncode = false, isLive = false, hw = 'cpu', mpegts = true } = {}) {
     let a;
     if (o.kind === 'audio') {
         a = o.audioFormat === 'mp3' ? ['-f', 'ba/b', '-x', '--audio-format', 'mp3', '--audio-quality', '0']
@@ -121,15 +122,18 @@ export function optionArgs(o, { softwareEncode = false, isLive = false, hw = 'cp
             a = ['-f', 'bv*+ba/b', '-S', `hdr:SDR,${convRes}`, '--merge-output-format', 'mp4'];
         } else if (o.codec === 'h264') {
             // yt-dlp converts only when the file type changes, so the picture and sound are first joined in another type
-            const to = convertedTo(o), e = softwareEncode ? '-c:v libx264 -crf 17 -preset medium' : enc('h264', hw).join(' ');
-            a = ['-f', 'bv*+ba/b', '-S', `hdr:SDR,${convRes}`, '--merge-output-format', to === 'mkv' ? 'mp4' : 'mkv', '--recode-video', to,
+            const to = convertedTo(o), first = to === 'mkv' ? 'mp4' : 'mkv', e = softwareEncode ? '-c:v libx264 -crf 17 -preset medium' : enc('h264', hw).join(' ');
+            a = ['-f', 'bv*+ba/b', '-S', `hdr:SDR,${convRes}`, '--merge-output-format', first, '--recode-video', to,
+                 // a site's single ready-made file isn't joined, so it is moved to that type first
+                 '--use-postprocessor', `FFmpegVideoRemuxer:preferedformat=${first}`,
                  '--postprocessor-args', `VideoConvertor:${e} -pix_fmt yuv420p -c:a aac -b:a 320k`];
         } else {
             // Resolution first, then the chosen codec (falls back to the next best if the video lacks it)
             a = ['-f', 'bv*+ba/b', '-S', `hdr:SDR,${res},vcodec:${sortName[o.codec]},acodec:m4a`, '--merge-output-format', box];
         }
         // one stream with picture and sound isn't merged, so the container is also set by remuxing
-        if (isLive) a.push('--hls-use-mpegts', '--remux-video', 'mkv');
+        // Both ways of writing survive being cut off in the middle; MPEG-TS can't hold VP9 or AV1 (the picture would be lost)
+        if (isLive) a.push(...(mpegts ? ['--hls-use-mpegts'] : ['--no-hls-use-mpegts', '--downloader-args', 'ffmpeg_o:-movflags +frag_keyframe+empty_moov']), '--remux-video', 'mkv');
     }
     if (o.subs) {
         // --ignore-errors: a subtitle that fails (YouTube often refuses translated ones) must not cancel the video

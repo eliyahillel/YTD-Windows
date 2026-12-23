@@ -3,6 +3,13 @@
 // {"do":"act","args":["download"]} · {"do":"shot","file":"/tmp/a.png","win":"settings"} · {"do":"js","code":"…"} · {"do":"state"}
 import { createInterface } from 'node:readline';
 import { connect } from 'node:net';
+import os from 'node:os';
+import { encoders } from '../core/advanced.js';
+import { browserExe, installedBrowsers, ownWindow } from './cookies.js';
+import { detectEncoder } from './encoders.js';
+import { runProcess } from './run.js';
+import * as signin from './signin.js';
+import { Tools } from './tools.js';
 
 export function run({ m, win, settingsWin, openSettings, leave, writeFileSync }) {
     const target = (s) => (s.win === 'settings' ? settingsWin() : win());
@@ -14,6 +21,30 @@ export function run({ m, win, settingsWin, openSettings, leave, writeFileSync })
         js: (s) => target(s).webContents.executeJavaScript(s.code, true),
         shot: async (s) => { writeFileSync(s.file, (await target(s).webContents.capturePage()).toPNG()); return s.file; },
         state: () => ({ ...m.view(), jobs: m.jobs.map((j) => ({ ...j.view(), log: j.log })) }),
+        /// What this computer has, seen from inside the app. Reads only; every encoder is tried on a made-up picture.
+        report: async () => {
+            const ff = Tools.find('ffmpeg'), tried = {};
+            for (const [kind, by] of Object.entries(encoders)) for (const [hw, args] of Object.entries(by)) {
+                const r = await runProcess(ff, ['-hide_banner', '-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=1280x720:r=30:d=0.3', ...args, '-pix_fmt', 'yuv420p', '-f', 'null', '-']);
+                (tried[hw] ??= {})[kind] = r.status === 0;
+            }
+            const versions = {};
+            for (const [n, a] of [['yt-dlp', '--version'], ['ffmpeg', '-version'], ['ffprobe', '-version'], ['deno', '--version']]) versions[n] = (await runProcess(Tools.find(n), [a])).out.split('\n')[0];
+            return { system: `${os.version()} ${os.release()} ${os.arch()}`, exe: process.execPath, encoder: await detectEncoder(), encoders: tried, versions, sounds: m.host.sounds().length, sound: m.s.soundName,
+                     browsers: installedBrowsers().map((b) => [b.name, browserExe(b.id)]), firefox: m.profiles.length, plugin: { resolve: m.plugin.resolve, studio: m.plugin.studio, installed: m.plugin.installed } };
+        },
+        /// A made-up account goes into YTD's own profile of each browser and must come back; then the profile is removed.
+        account: async () => {
+            const done = {};
+            for (const { id, name } of installedBrowsers().filter((b) => ownWindow(b.id))) {
+                try {
+                    await signin.ask(id, 'Storage.setCookies', { cookies: [['.youtube.com', 'LOGIN_INFO'], ['.google.com', 'SAPISID'], ['mail.google.com', 'AT']].map(([domain, n]) => ({ name: n, value: 'made-up', domain, path: '/', secure: true, expires: Date.now() / 1000 + 1e6 })) });
+                    done[name] = (await signin.signInCookies(id)).map((c) => c.host).sort().join(' ');
+                } catch (e) { done[name] = 'failed: ' + e.message; }
+                signin.signOut(id);
+            }
+            return done;
+        },
         set: (s) => { Object.assign(m, s.values); m.changed(); },
         // sample rows for pictures: drawn as given, never downloaded
         rows: (s) => { m.jobs = s.rows.map((r, i) => ({ pending: false, isActive: false, info: {}, view: () => ({ id: 'r' + i, progress: null, output: null, warning: false, date: Date.now(), kind: 'video', errorLine: '', ...r }), toHistory: () => ({}), ...r, id: 'r' + i })); m.changed(); },

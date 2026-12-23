@@ -1,7 +1,7 @@
 // What yt-dlp tells about a video or a playlist, reduced to what YTD uses. Plain data, safe to send to a window.
 import { L } from './lang.js';
 import { looksLikeURL, safeName } from './text.js';
-import { codecFamily } from './options.js';
+import { codecFamily, needsConversion, overridesFormat } from './options.js';
 
 const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
 const str = (v) => (typeof v === 'string' ? v : null);
@@ -99,6 +99,14 @@ export function historyInfo(h) {
 export const looksDegraded = (i) => i.videoFormatCount > 0 && i.videoFormatCount <= 2 && (i.maxHeight ?? 0) <= 360;
 /// True when formats weren't loaded yet (playlist entries, restored downloads).
 export const formatsUnknown = (i) => !i.heights.length && !Object.keys(i.codecMax).length;
+
+/// May a live stream be written as MPEG-TS while it is recorded? Only when the picture will be H.264.
+export function recordsInMpegts(i, o) {
+    const cm = i.codecMax, have = Object.keys(cm);
+    if (!have.length || o.kind !== 'video') return true;
+    if (overridesFormat(o)) return have.length === 1 && have[0] === 'h264';
+    return o.codec === 'h264' ? !needsConversion(o) : cm[o.codec] == null && cm.h264 === i.maxHeight;
+}
 
 /// The resolution a download with these choices should come out at.
 export function expectedRes(i, cap, h264Native, converting) {
