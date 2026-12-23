@@ -17,7 +17,7 @@ test('times', () => {
     eq(T.parseRange({ start: '', end: '' }), [0, null]);
     eq(T.parseRange({ start: '1:00', end: '130' }), [60, 90]);
     eq(T.parseRange({ start: '2:00', end: '1:00' }), null);
-    assert.ok(T.fieldTime(T.parseTypedTime('9'.repeat(25))));
+    eq([T.parseTypedTime('9'.repeat(20)), T.parseTime('9'.repeat(20)), T.parseTypedTime('1000000')], [null, null, 360_000]);
 });
 
 test('links', () => {
@@ -79,10 +79,11 @@ const yt = { title: 't', id: 'abc', duration: 100, formats: [{ format_id: '137',
 test('video details', () => {
     const v = I.videoInfo(yt, 'u');
     eq([v.maxHeight, v.maxH264, v.codecMax, v.fps, v.formatRows.length], [2160, 1080, { h264: 1080, vp9: 2160, av1: 1440 }, 60, 4]);
-    eq(I.originalCodec(v), 'vp9'); eq(I.realCodec(v, 'av1', 2160), 'vp9'); eq(I.realCodec(v, 'av1', 1440), 'av1');
+    eq(I.originalCodec(v), 'vp9');
     eq(I.expectedRes(v, 1080, true, false), 1080); eq(I.expectedRes(v, 0, false, true), 2160);
     // a channel's home page: tabs, each a list of its own
     const pl = I.playlistInfo({ _type: 'playlist', title: 'A/B', entries: [{ _type: 'playlist', title: 'Videos', url: 'https://y/videos', entries: [{ url: 'https://y/1', title: 'one' }] }, { _type: 'playlist', title: 'Shorts', url: 'https://y/shorts' }, { url: 'https://y/1', title: 'one' }, { url: 'https://y/2', title: '[Private video]' }] });
+    eq(I.channelTab({ _type: 'playlist', entries: [{ _type: 'playlist', webpage_url: 'https://y/@T/shorts' }, { _type: 'playlist', webpage_url: 'https://y/@T/videos' }] }), 'https://y/@T/videos');
     eq(pl.entries.map((e) => e.title), ['one']); eq(pl.folderName, 'A B');
 });
 
@@ -93,9 +94,11 @@ test('options → arguments', () => {
     assert.ok(O.optionArgs(full, { hw: 'qsv' }).join(' ').includes('h264_qsv')); assert.ok(O.optionArgs(full, { hw: 'qsv', softwareEncode: true }).join(' ').includes('libx264 -crf 17'));
     const live = O.optionArgs(full, { isLive: true }).join(' ');
     assert.ok(live.includes('--hls-use-mpegts') && live.includes('--remux-video mkv'));
-    assert.ok(O.optionArgs(O.newOptions({ subs: true })).includes('he,iw,en,-live_chat'), 'YouTube calls Hebrew "iw"');
-    for (const [extra, ext] of [[['--merge-output-format', 'mkv'], 'mkv'], [['--remux-video=mov'], 'mov'], [['-t', 'mp3'], 'mp3'], [['-x', '--audio-format', 'opus'], 'opus'], [null, null]]) eq(O.overriddenExtension(O.newOptions({ extra })), ext);
-    assert.ok(O.overridesFormat(O.newOptions({ extra: ['-t', 'mp3'] })));
+    eq(I.pickSubTracks(['en', 'iw'], ['en', 'en-orig', 'iw']), ['iw', 'en']); eq(I.pickSubTracks(['en-GB'], ['en', 'iw']), ['iw', 'en-GB']); eq(I.pickSubTracks(['fr'], []), []);
+    assert.ok(O.optionArgs(O.newOptions({ subs: true, subTracks: ['iw', 'en-GB'] })).includes('iw,en-GB,-live_chat')); assert.ok(O.optionArgs(O.newOptions({ subs: true })).some((a) => a.includes('iw')));
+    eq(A.hebrewToo(['--sub-langs', 'he,en', '-r', '5M', '--sub-langs=he']), ['--sub-langs', 'he,iw,en', '-r', '5M', '--sub-langs=he,iw']);
+    for (const [extra, ext] of [[['--merge-output-format', 'mkv'], 'mkv'], [['--remux-video=mov'], 'mov'], [['-t', 'mp3'], 'mp3'], [['-tmp3'], 'mp3'], [['-t', 'sleep'], null], [['-x', '--audio-format', 'opus'], 'opus'], [null, null]]) eq(O.overriddenExtension(O.newOptions({ extra })), ext);
+    for (const [t, yes] of [['-t mp3', 1], ['-tmp3', 1], ['--preset-alias=aac', 1], ['-f137+140', 1], ['--format=22', 1], ['-t sleep', 0], ['-r 5M', 0], ['--sub-langs en', 0]]) eq(O.overridesFormat(O.newOptions({ extra: A.parseYtdlpArgs(t).args })), !!yes, t);
 });
 
 test("a clip's subtitles", () => {

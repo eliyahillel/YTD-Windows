@@ -11,7 +11,7 @@ import { Bridge } from './bridge.js';
 import { ResolvePlugin } from './resolve-plugin.js';
 import { Tools } from './tools.js';
 import { clearCookieFiles } from './cookies.js';
-import { interrupt } from './run.js';
+import { stopFully } from './engine.js';
 
 app.setName('YTD');
 app.setPath('userData', dataDir);
@@ -142,7 +142,8 @@ function openMain() {
     secure(win);
     win.loadFile(path.join(ui, 'index.html'));
     win.once('ready-to-show', () => {
-        if (isTest) return;                                   // test runs stay invisible: the page draws all the same
+        if (isTest && !env.YTD_SHOW) return;                  // test runs stay invisible: the page draws all the same
+        if (isTest) return win.showInactive();
         if (background) win.minimize(); else win.show();
     });
     win.on('focus', () => { win.flashFrame(false); m.checkClipboard(); });
@@ -160,7 +161,7 @@ function openSettings() {
     secure(settingsWin);
     settingsWin.on('page-title-updated', (e) => e.preventDefault());
     settingsWin.loadFile(path.join(ui, 'index.html'), { hash: 'settings' });
-    settingsWin.once('ready-to-show', () => { if (!isTest) settingsWin.show(); });
+    settingsWin.once('ready-to-show', () => { if (!isTest) settingsWin.show(); else if (env.YTD_SHOW) settingsWin.showInactive(); });
     settingsWin.on('closed', () => { settingsWin = null; });
     m.refreshBrowsers();
 }
@@ -180,8 +181,8 @@ async function leave() {
         const live = m.jobs.filter((j) => j.isActive && j.info.isLive);
         if (live.length) {
             win.hide();
-            for (const j of live) { j.cancelRequested = true; interrupt(j.process); }
-            for (let t = 0; t < 45 && live.some((j) => j.isActive); t++) await new Promise((r) => setTimeout(r, 1000));
+            for (const j of live) { j.cancelRequested = true; stopFully(j); }
+            while (live.some((j) => j.isActive)) await new Promise((r) => setTimeout(r, 500));
         }
     }
     quitting = true;

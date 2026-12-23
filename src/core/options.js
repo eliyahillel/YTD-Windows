@@ -1,7 +1,7 @@
 // What to download and how: the choices of the main screen → yt-dlp arguments.
 import { L } from './lang.js';
 import { qualityLabel } from './text.js';
-import { enc, MTIME_FLAG, subLangs } from './advanced.js';
+import { enc, MTIME_FLAG } from './advanced.js';
 
 export const CODECS = ['h264', 'vp9', 'av1'];
 export const codecTitle = { h264: 'H.264', vp9: 'VP9', av1: 'AV1' };
@@ -18,16 +18,20 @@ export const audioTitle = (f) => (f === 'mp3' ? 'MP3' : L('M4A (מקורי)', 'M
 /// Options of one download. Plain data (saved with unfinished downloads):
 /// kind, maxHeight (0 = best), codec, audioFormat, subs, thumb, infoFile, maxH264 (the highest height this video has
 /// natively in H.264), videoMax, exactCut (a clip: cut precisely, which re-encodes to H.264), embed, autoSubs
-/// (null/true: also automatic subtitles), extra (more yt-dlp parameters), ffmpeg (a step after the download).
+/// (null/true: also automatic subtitles), subTracks (the video's own Hebrew and English tracks; null = not known), extra (more yt-dlp parameters), ffmpeg (a step after the download).
 export function newOptions(o = {}) {
     return { kind: 'video', maxHeight: 0, codec: 'h264', audioFormat: 'mp3', subs: false, thumb: false, infoFile: false,
-             maxH264: 100_000, videoMax: null, exactCut: false, embed: true, autoSubs: null, extra: null, ffmpeg: null, ...o };
+             maxH264: 100_000, videoMax: null, exactCut: false, embed: true, autoSubs: null, subTracks: null, extra: null, ffmpeg: null, ...o };
 }
 
 const flagName = (a) => (a.startsWith('--') ? a.split('=')[0] : a);
 
 /// The advanced parameters pick the streams themselves, so the app's quality checks don't apply.
-export const overridesFormat = (o) => (o.extra || []).some((a) => ['-f', '--format', '-S', '--format-sort', '-x', '--extract-audio', '-t', '--preset-alias'].includes(flagName(a)));
+export const overridesFormat = (o) => (o.extra || []).some((a, i, ex) => {
+    const long = a.startsWith('--'), n = long ? flagName(a) : a.slice(0, 2);            // "-f137+140" and "-tmp3": the value is attached
+    if (n !== '-t' && n !== '--preset-alias') return ['-f', '--format', '-S', '--format-sort', '-x', '--extract-audio'].includes(n);
+    return ['mp3', 'aac', 'mp4'].includes(a.length > n.length ? a.slice(n.length + (long ? 1 : 0)) : ex[i + 1]);       // presets that choose the streams
+});
 
 /// Parameters that make the file legitimately shorter than the video.
 export const changesLength = (o) => (o.extra || []).some((a) => ['--sponsorblock-remove', '--download-sections', '--remove-chapters',
@@ -44,7 +48,7 @@ export function overriddenExtension(o) {
     }
     // "-t mp3" and "-x --audio-format mp3" also decide the file's type
     const after = (...f) => { const i = ex.findIndex((a) => f.includes(flagName(a))); return i < 0 ? null : ex[i].includes('=') ? ex[i].split('=')[1] : ex[i + 1] ?? null; };
-    const preset = { mp3: 'mp3', aac: 'm4a', mp4: 'mp4', mkv: 'mkv' }[after('-t', '--preset-alias')];
+    const preset = { mp3: 'mp3', aac: 'm4a', mp4: 'mp4', mkv: 'mkv' }[after('-t', '--preset-alias') ?? ex.find((a) => /^-t\w/.test(a))?.slice(2)];
     return preset ?? (ex.some((a) => ['-x', '--extract-audio'].includes(a)) ? { aac: 'm4a', alac: 'm4a', vorbis: 'ogg' }[after('--audio-format')] ?? after('--audio-format') : null);
 }
 
@@ -106,8 +110,9 @@ export function optionArgs(o, { softwareEncode = false, isLive = false, hw = 'cp
     }
     if (o.subs) {
         // --ignore-errors: a subtitle that fails (YouTube often refuses translated ones) must not cancel the video
-        a.push('--write-subs', ...(o.autoSubs === false ? [] : ['--write-auto-subs']),
-               '--sub-langs', subLangs('he,en') + ',-live_chat', '--convert-subs', 'srt', '--ignore-errors', '--sleep-subtitles', '1');
+        // the tracks this video has; when not known: Hebrew also by its old code, and regional English
+        const tracks = o.subTracks?.length ? o.subTracks.join(',') : o.autoSubs === false ? 'he.*,iw.*,en.*' : 'he,iw,en,en-(?!orig).*';
+        a.push('--write-subs', ...(o.autoSubs === false ? [] : ['--write-auto-subs']), '--sub-langs', tracks + ',-live_chat', '--convert-subs', 'srt', '--ignore-errors', '--sleep-subtitles', '1');
     }
     if (o.thumb) a.push('--write-thumbnail', '--convert-thumbnails', 'jpg');
     if (o.embed) a.push('--embed-metadata', '--embed-thumbnail', '--convert-thumbnails', 'jpg');

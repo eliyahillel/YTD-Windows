@@ -8,7 +8,7 @@ import { fieldTime, formatTime, isListLink, isYouTube, looksLikeURL, normalizeLi
 import { ffRecipes, ffStep, isYtdlpName, parseFFmpegArgs, parseYtdlpArgs, shellJoin, shellSplit, splitCommand, ytdlpExtra } from '../core/advanced.js';
 import { classify, friendlyError } from '../core/errors.js';
 import { newOptions } from '../core/options.js';
-import { looksDegraded, playlistInfo, videoInfo } from '../core/info.js';
+import { channelTab, looksDegraded, playlistInfo, videoInfo } from '../core/info.js';
 import { dataDir, env, isTest, isWin, shortHome } from './env.js';
 import { Tools } from './tools.js';
 import { killTree, runProcess, running } from './run.js';
@@ -16,7 +16,7 @@ import { browserName, dropCookieFile, firefoxCookies, firefoxProfiles, installed
 import * as signin from './signin.js';
 import { detectEncoder } from './encoders.js';
 import { Job, newRemedies } from './job.js';
-import { runJob, stop } from './engine.js';
+import { runJob, stopFully } from './engine.js';
 import { Updates } from './updates.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -173,7 +173,9 @@ export class Model {
 
     async #fetchInfo(u, id, attempt, useCookies) {
         const stale = () => id !== this.#fetchId;
-        const res = await this.fetchJSON(u, { useCookies, track: true });
+        let res = await this.fetchJSON(u, { useCookies, track: true });
+        const tab = !stale() && res.obj && channelTab(res.obj);
+        if (tab) res = await this.fetchJSON(tab, { useCookies, track: true });
         if (stale()) return;
         const giveUp = (error, { retry = false, login = false } = {}) => {
             Object.assign(this, { fetching: false, pendingDownload: false, fetchError: error, fetchCanRetry: retry, fetchNeedsLogin: login });
@@ -208,7 +210,7 @@ export class Model {
         // it failed: fix what can be fixed before bothering the user
         const f = res.timedOut ? 'network' : classify(res.err, null), browser = this.s.cookiesBrowser;
         if (f === 'cookies' && useCookies && browser) return this.#fetchInfo(u, id, attempt, false);      // a public video doesn't need the account
-        if ((f === 'offline' || f === 'network') && this.host.isOnline() && attempt < 3) {
+        if ((f === 'offline' || f === 'network') && this.host.isOnline() && attempt < 3 && !(res.timedOut && isListLink(u))) {
             await sleep(attempt * 2000);
             return this.#fetchInfo(u, id, attempt + 1, useCookies);
         }
@@ -263,6 +265,7 @@ export class Model {
             return { args: ['--cookies', file], file };
         } catch (e) {
             this.cookieProblem = e.message;
+            if (e.signedOut) this.save('signedIn', { ...this.s.signedIn, [b]: false });       // so the next try opens the sign-in window
             this.changed();
             return { args: [], file: null, error: e.message };
         }
@@ -300,7 +303,7 @@ export class Model {
     currentOptions() {
         const s = this.s, extra = ytdlpExtra(s.advValues, s.advText).args;
         return newOptions({ kind: s.kind, maxHeight: s.maxHeight, codec: s.codec, audioFormat: s.audioFormat, subs: s.wantSubs, thumb: s.wantThumb, infoFile: s.wantInfo,
-                            maxH264: this.info?.maxH264 ?? 1080, videoMax: this.info?.maxHeight ?? null, embed: s.embedMeta,
+                            maxH264: this.info?.maxH264 ?? 1080, videoMax: this.info?.maxHeight ?? null, subTracks: this.info?.subTracks?.all ?? null, embed: s.embedMeta,
                             extra: extra.length ? extra : null, ffmpeg: ffStep(s, this.hw) });
     }
     /// The user chose (or the link only allows) downloading the whole playlist.
@@ -337,7 +340,7 @@ export class Model {
                                            buttons: [L('הורד הכול', 'Download all'), L('ביטול', 'Cancel')] }) !== 0) return;
             if (this.playlist !== pl) return;
             // the list's videos each have their own qualities, not those of the video the link pointed at
-            const width = Math.max(2, String(n).length), options = { ...this.currentOptions(), maxH264: 1080, videoMax: null };
+            const width = Math.max(2, String(n).length), options = { ...this.currentOptions(), maxH264: 1080, videoMax: null, subTracks: null };
             this.enqueue(pl.entries.map((e, i) => Object.assign(new Job(e, structuredClone(options)), { folder: pl.folderName, index: i + 1, indexWidth: width })));
             return this.#clearInput();
         }
@@ -403,9 +406,7 @@ export class Model {
             this.bridge?.write(job);
             this.saveHistory();
         } else if (running(job.process)) {
-            const p = job.process;
-            stop(job);
-            setTimeout(() => killTree(p), job.info.isLive ? 45_000 : 5000);       // a live recording needs time to finish its file
+            stopFully(job);
         }                                          // otherwise it is between attempts, and its loop will notice
         this.host.activity(this);
         this.changed();
@@ -430,9 +431,8 @@ export class Model {
         try { this.jobs = JSON.parse(readFileSync(this.#historyFile, 'utf8')).map((h) => Job.fromHistory(h)); } catch {}
     }
     saveHistory() {
-        // every unfinished job plus the newest finished ones, up to 400
-        const open = this.jobs.filter((j) => j.worthKeeping && j.state !== 'done');
-        const keep = new Set([...open, ...this.jobs.filter((j) => j.state === 'done').slice(0, Math.max(0, 400 - open.length))]);
+        // every unfinished job plus the 400 newest finished ones
+        const keep = new Set([...this.jobs.filter((j) => j.worthKeeping && j.state !== 'done'), ...this.jobs.filter((j) => j.state === 'done').slice(0, 400)]);
         try { writeJSON(this.#historyFile, this.jobs.filter((j) => keep.has(j)).map((j) => j.toHistory())); } catch (e) { console.error('history not saved:', e.message); }
     }
 

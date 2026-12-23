@@ -38,12 +38,13 @@ export async function openSignIn(b) {
 export function closeSignIn() { if (running(window_)) killTree(window_); }
 
 /// The YouTube and Google sign-in cookies of YTD's profile. Kept in memory for 20 minutes, never on disk.
+const signedOut = (text) => Object.assign(new Error(text), { signedOut: true });
 export async function signInCookies(b) {
     const c = cache.get(b);
     if (c && Date.now() - c.at < 20 * 60e3) return c.cookies;
-    if (!hasProfile(b)) throw new Error(L(`עוד לא התחברת דרך ${browserName(b)}`, `You haven't signed in through ${browserName(b)} yet`));
+    if (!hasProfile(b)) throw signedOut(L(`עוד לא התחברת דרך ${browserName(b)}`, `You haven't signed in through ${browserName(b)} yet`));
     const cookies = await readCookies(b);
-    if (!signedIn(cookies)) throw new Error(L(`אין חשבון מחובר ב-${browserName(b)}. התחבר שוב בהגדרות.`, `No account is signed in to ${browserName(b)}. Sign in again in Settings.`));
+    if (!signedIn(cookies)) throw signedOut(L(`אין חשבון מחובר ב-${browserName(b)}. התחבר שוב בהגדרות.`, `No account is signed in to ${browserName(b)}. Sign in again in Settings.`));
     return cookies;
 }
 export const forgetCookies = (b) => cache.delete(b);

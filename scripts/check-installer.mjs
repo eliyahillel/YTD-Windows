@@ -1,7 +1,7 @@
 // Installs dist/YTD-Setup.exe on this Windows, runs the installed app, updates it in place, removes it. For test machines only.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { launch } from './drive.mjs';
 
@@ -24,6 +24,7 @@ assert.deepEqual(s.missing, []);
 console.log(`✔ the installed app runs: YTD ${s.updates.appVersion}, yt-dlp ${s.updates.ytVersion}, panel files ${existsSync(path.join(path.dirname(exe), 'resources', 'panel', 'main.js'))}`);
 await a.quit();
 
+mkdirSync(path.join(process.env.LOCALAPPDATA, 'YTD', 'signin', 'chrome'), { recursive: true });
 t = Date.now();
 execFileSync(setup, ['--updated', '/S', '--force-run'], { stdio: 'inherit' });
 for (let i = 0; i < 60 && !count(); i++) await sleep(1000);
@@ -35,6 +36,9 @@ const title = () => execFileSync('tasklist', ['/V', '/FI', 'IMAGENAME eq YTD.exe
 assert.ok(count() && existsSync(info), 'still open after a few seconds');
 assert.ok(/"YTD"/.test(title()) && !/error/i.test(title()), title());
 console.log(`✔ an update in place reopens the app (${((Date.now() - t) / 1000).toFixed(0)}s)`);
+// what an update must leave alone and a removal must take away
+const account = path.join(process.env.LOCALAPPDATA, 'YTD', 'signin'), panel = path.join(process.env.PROGRAMDATA, 'Blackmagic Design', 'DaVinci Resolve', 'Support', 'Workflow Integration Plugins', 'com.eliyahillel.ytd');
+assert.ok(existsSync(account), 'the sign-in profile survives an update');
 const pid = JSON.parse(readFileSync(info, 'utf8')).pid;
 spawn(exe, ['--background'], { detached: true, stdio: 'ignore' }).unref();
 await sleep(5000);
@@ -43,8 +47,12 @@ process.kill(pid, 0);
 console.log('✔ starting it again in the background keeps one copy');
 execFileSync('taskkill', ['/IM', 'YTD.exe', '/F', '/T'], { stdio: 'ignore' });
 await sleep(1500);
+mkdirSync(panel, { recursive: true });
 execFileSync(path.join(path.dirname(exe), 'Uninstall YTD.exe'), ['/S'], { stdio: 'inherit' });
 for (let i = 0; i < 60 && find(); i++) await sleep(1000);
 assert.ok(!find(), 'removed');
+await sleep(3000);
+assert.ok(!existsSync(path.dirname(account)) && !existsSync(panel), 'the sign-in profile and the panel are removed too');
+assert.ok(existsSync(info), 'settings and the list stay');
 console.log('✔ removed');
 process.exit(0);

@@ -95,6 +95,11 @@ export function splitCommand(text) {
 }
 
 /// YouTube still calls Hebrew by its old code, "iw": asking for "he" alone finds nothing there.
+export const hebrewToo = (args) => args.map((a, i) => {
+    const flags = ['--sub-langs', '--sub-lang', '--srt-langs', '--srt-lang'], eq = a.indexOf('=');
+    if (flags.includes(args[i - 1])) return subLangs(a);
+    return eq > 0 && flags.includes(a.slice(0, eq)) ? a.slice(0, eq + 1) + subLangs(a.slice(eq + 1)) : a;
+});
 export const subLangs = (list) => list.split(',').flatMap((l) => (l.trim() === 'he' ? ['he', 'iw'] : [l.trim()])).filter((l, i, a) => l && a.indexOf(l) === i).join(',');
 
 /// Not a yt-dlp parameter: YTD itself sets the finished file's date (the Mac app runs `touch` for this).

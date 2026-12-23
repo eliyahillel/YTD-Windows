@@ -55,10 +55,8 @@ test('arguments', () => {
     eq(a.at(-1), 'https://youtu.be/a'); eq(a.slice(-3, -1), ['-r', '5M']);
     assert.ok(a.includes('--no-embed-chapters') && !a.includes('--embed-chapters'), 'a clip has no chapters');
     eq(val(a, '--download-sections'), '*60.000-90.500');
-    assert.match(val(a, '-o'), /^C:\\Users\\dana\\Downloads\\YTD 100%%\/%\(title\)\.\d+s \[1\.00-01\.30\.5\] \[%\(height&\{\}p\|\)s%\(fps&\{:\.0f\}\|\)s H264\]\.%\(ext\)s$/);
+    assert.match(val(a, '-o'), /^C:\\Users\\dana\\Downloads\\YTD 100%%\/%\(title\)\.\d+s \[1\.00-01\.30\.5\]%\(ytd_tag& \[\{\}\]\|\)s\.%\(ext\)s$/);
     eq(val(a, '-P'), m.s.outputDir);
-    const av1 = new Job(info, newOptions({ codec: 'av1', maxHeight: 2160, videoMax: 2160 }));
-    assert.ok(val(buildArgs(m, av1), '-o').includes('VP9]'), 'the name says what is really inside');
 });
 
 test('whole paths stay under the Windows limit', () => {
@@ -89,7 +87,18 @@ test('history keeps what is needed to go on', () => {
     eq([mac.state, mac.subtitle, mac.opts.kind], ['done', 's', 'audio']);
 });
 
+test('one huge line is read quickly, and lines split anywhere come out whole', async () => {
+    const { lineReader, runProcess } = await import('../src/main/run.js');
+    const got = [], r = lineReader((l) => got.push(l)), he = Buffer.from('שלום\n');
+    for (const p of ['ab', 'c\nde', '', 'f\r\ng', 'h\n\ni']) r.feed(Buffer.from(p));
+    r.feed(he.subarray(0, 3)); r.feed(he.subarray(3)); r.flush();
+    eq(got, ['abc', 'def', 'gh', 'iשלום']);
+    const t = Date.now(), big = await runProcess(process.execPath, ['-e', 'process.stdout.write("a".repeat(2e7))']);
+    assert.ok(big.out.length === 20_000_001 && Date.now() - t < 5000, `${Date.now() - t}ms`);
+});
+
 test('working files', () => {
-    for (const r of ['.mp4.part', '.f137.mp4', '.f251-drc.webm', '.mp4.ytdl', '.f137.mp4.part-Frag3', '.temp.mp4']) assert.ok(isPartial(r), r);
+    for (const r of ['.mp4.part', '.f137.mp4', '.f251-drc.webm', '.f251-10.webm', '.fhls-1080p.mp4', '.mp4.ytdl', '.f137.mp4.part-Frag3', '.temp.mp4']) assert.ok(isPartial(r), r);
+    assert.ok(!isPartial('.f137.mp4', true), 'kept with -k');
     for (const r of ['.mp4', '.he.srt', '.mkv', ' (2).mp4', '.info.json', '.jpg']) assert.ok(!isPartial(r), r);
 });

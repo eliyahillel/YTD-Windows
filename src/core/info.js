@@ -21,9 +21,17 @@ function formatRow(f) {
              kind: vc === 'none' ? 'audio' : ac === 'none' ? 'video' : 'both' };
 }
 
+/// One Hebrew and one English track: the creator's own before an automatic one, the plain language before a regional one.
+export function pickSubTracks(manual, automatic) {
+    return [['he', 'iw'], ['en']].map((codes) => {
+        const from = (list) => list.find((l) => codes.includes(l)) ?? list.find((l) => codes.some((c) => l.startsWith(c + '-')));
+        return from(manual) ?? from(automatic);
+    }).filter(Boolean);
+}
+
 const blank = { uploader: '', duration: null, thumbnail: null, maxHeight: null, heights: [], maxH264: 100_000, codecMax: {}, fps: null,
                 id: null, chapters: [], liveStatus: null, isLive: false, hasAudio: null, videoFormatCount: 0, formatRows: [],
-                clientStep: 0, uploadDate: null };
+                clientStep: 0, uploadDate: null, subTracks: null };
 
 /// Resolutions are the short side, the way YouTube names them: 1080 = "1080p", also for vertical videos.
 export function videoInfo(json, url) {
@@ -51,7 +59,8 @@ export function videoInfo(json, url) {
                  .map((c) => ({ title: str(c.title) ?? '', start: c.start_time, end: c.end_time })),
              liveStatus: str(json.live_status), isLive: json.live_status === 'is_live',
              hasAudio: formats.length ? formats.some((f) => (f.acodec ?? 'none') !== 'none') : null,
-             videoFormatCount: count, formatRows: formats.map(formatRow).filter(Boolean), uploadDate: str(json.upload_date) };
+             videoFormatCount: count, formatRows: formats.map(formatRow).filter(Boolean), uploadDate: str(json.upload_date),
+             subTracks: { all: pickSubTracks(Object.keys(json.subtitles ?? {}), Object.keys(json.automatic_captions ?? {})), own: pickSubTracks(Object.keys(json.subtitles ?? {}), []) } };
 }
 
 /// A video listed inside a playlist: we know its name and link, not yet its formats.
@@ -62,6 +71,13 @@ function playlistEntry(e) {
     return { ...blank, url: u, title: t, uploader: str(e.uploader) ?? str(e.channel) ?? '', duration: num(e.duration),
              thumbnail: str(e.thumbnails?.at?.(-1)?.url) ?? str(e.thumbnail), id: str(e.id), liveStatus: str(e.live_status),
              isLive: e.live_status === 'is_live' };
+}
+
+/// A channel's home page lists its tabs, each one a list of its own → the link of its videos.
+export function channelTab(json) {
+    if (json._type !== 'playlist' || !json.entries?.length || !json.entries.every((e) => e?._type === 'playlist' && !e.entries)) return null;
+    const links = json.entries.map((e) => str(e.webpage_url) ?? str(e.url)).filter(Boolean);
+    return links.find((l) => /\/videos\/?$/.test(l)) ?? links[0] ?? null;
 }
 
 export function playlistInfo(json) {
@@ -93,12 +109,6 @@ export function expectedRes(i, cap, h264Native, converting) {
     if (converting) limit = Math.min(limit, 2160);
     const fits = pool.filter((h) => h <= limit);
     return fits.length ? Math.max(...fits) : Math.min(...pool);
-}
-
-/// The codec a VP9/AV1 choice really gets: resolution comes first, so another codec steps in when only it goes that high.
-export function realCodec(i, codec, height) {
-    if (codec === 'h264' || height == null || (i.codecMax[codec] ?? 0) >= height) return codec;
-    return ['av1', 'vp9', 'h264'].find((c) => (i.codecMax[c] ?? 0) >= height) ?? codec;
 }
 
 /// The codec the site serves at its best quality (at equal resolution: AV1, then VP9, then H.264, like yt-dlp).

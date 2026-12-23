@@ -16,19 +16,20 @@ export async function launch(env = {}, exe = null) {
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const p = spawn(exe ?? electron, exe ? [] : [path.resolve(import.meta.dirname, '..')], { stdio: ['ignore', 'ignore', 'pipe'],
         env: { ...process.env, YTD_TEST: '1', YTD_DATA: data, YTD_TESTPORT: String(server.address().port), YTD_NOUPDATE: '1', YTD_OUT: path.join(data, 'out'), ...env } });
-    const errors = [], waiting = [], failed = [];
+    const errors = [], waiting = new Map(), failed = [];
+    let last = 0;
     createInterface({ input: p.stderr }).on('line', (l) => { errors.push(l); if (env.VERBOSE) console.error(l); });
     const gone = new Promise((_, rej) => { failed.push(rej); });
     p.on('exit', (code) => { server.close(); for (const f of failed) f(new Error(`the app exited (${code}): ${errors.slice(-8).join('\n')}`)); });
     const slow = (what, ms) => sleep(ms).then(() => { throw new Error(`no answer within ${ms / 1000}s: ${what}\n${errors.slice(-8).join('\n')}`); });
     try {
         const sock = await Promise.race([wire, gone, slow('starting', 45_000)]);
-        const next = () => new Promise((res) => waiting.push(res)), ready = next();
+        const answer = (id) => new Promise((res) => waiting.set(id, res)), ready = answer(0);
         sock.on('error', () => {});
-        createInterface({ input: sock }).on('error', () => {}).on('line', (l) => waiting.shift()?.(JSON.parse(l)));
+        createInterface({ input: sock }).on('error', () => {}).on('line', (l) => { const r = JSON.parse(l); waiting.get(r.id)?.(r); waiting.delete(r.id); });
         const send = async (step) => {
-            const n = next();
-            sock.write(JSON.stringify(step) + '\n');
+            const id = ++last, n = answer(id);
+            sock.write(JSON.stringify({ ...step, id }) + '\n');
             const r = await Promise.race([n, gone, slow(JSON.stringify(step).slice(0, 200), 60_000)]);
             if (!r.ok) throw new Error(r.error);
             return r.value;

@@ -39,6 +39,7 @@ jobs:
         with: { path: vendor, key: "vendor-${{ hashFiles('scripts/vendor.mjs') }}" }
       - run: npm run vendor
       - run: node scripts/shots.mjs shots
+        env: { YTD_SHOW: 1 }              # Windows can't photograph a window that isn't on screen
         timeout-minutes: 3
       - run: npm run dist
         env: { YTD_FAST: 1 }

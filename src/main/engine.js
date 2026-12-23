@@ -6,10 +6,10 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { L } from '../core/lang.js';
 import { fileSize, formatTime, isYouTube } from '../core/text.js';
-import { MTIME_FLAG, shellJoin } from '../core/advanced.js';
+import { MTIME_FLAG, hebrewToo, shellJoin } from '../core/advanced.js';
 import { classify, friendlyError } from '../core/errors.js';
-import { changesLength, codecTitle, hasExtras, optionArgs, overriddenExtension, overridesFormat, wantsUploadDate } from '../core/options.js';
-import { formatsUnknown, realCodec, videoInfo } from '../core/info.js';
+import { changesLength, hasExtras, needsConversion, optionArgs, overriddenExtension, overridesFormat, wantsUploadDate } from '../core/options.js';
+import { formatsUnknown, videoInfo } from '../core/info.js';
 import { cutSrt } from '../core/srt.js';
 import { env, isWin, shortHome } from './env.js';
 import { Tools } from './tools.js';
@@ -78,12 +78,19 @@ export function buildArgs(m, job, { attempt = 1, cookies = [], hw = 'cpu', win =
     let tag;
     if (overridesFormat(o)) tag = ' [%(height&{}p |)s%(format_id)s]';
     else if (o.kind === 'audio') tag = ` [${o.audioFormat.toUpperCase()}]`;
-    else tag = ` [%(height&{}p|)s%(fps&{:.0f}|)s ${o.exactCut || o.codec === 'h264' ? 'H264' : codecTitle[realCodec(job.info, o.codec, job.expectedRes)].replace('.', '')}]`;
+    else {
+        // the codec that is really in the file (a site may not have the one that was asked for); a clip or a conversion
+        // always comes out as H.264. What the site doesn't say is left out.
+        a.push('--parse-metadata', 'video:%(vcodec)s:%(ytd_vc)s');
+        for (const [from, to] of [['^(avc|h264).*$', 'H264'], ['^(hev|hvc|h265).*$', 'HEVC'], ['^vp0?9.*$', 'VP9'], ['^av0?1.*$', 'AV1'], ['^(NA|none)$', '']]) a.push('--replace-in-metadata', 'video:ytd_vc', from, to);
+        a.push('--parse-metadata', `video:%(height&{}p|)s%(fps&{\\:.0f}|)s ${o.exactCut || needsConversion(o) ? 'H264' : '%(ytd_vc|)s'}:^\\s*(?P<ytd_tag>\\S.*?)\\s*$`);
+        tag = '%(ytd_tag& [{}]|)s';
+    }
     const name = title + esc(suffix) + tag + job.nameSuffix;
     if (hasExtras(o)) {                  // extras → everything in its own folder
         a.push('-o', `${dir}/${num}${title}${esc(suffix)}${job.nameSuffix}/${name}.%(ext)s`);
     } else a.push('-o', `${dir}/${num}${name}.%(ext)s`);
-    const extra = (o.extra ?? []).filter((x) => x !== MTIME_FLAG && !(job.range && x === '--embed-chapters'));
+    const extra = hebrewToo((o.extra ?? []).filter((x) => x !== MTIME_FLAG && !(job.range && x === '--embed-chapters')));
     if (extra.includes('--split-chapters') && !extra.some((x) => x.startsWith('chapter:'))) {
         const part = win ? title.replace(/\.(\d+)s$/, (_, n) => `.${Math.min(60, n)}s`) : title;
         a.push('-o', `chapter:${dir}/${num}${part} - %(section_number)02d %(section_title).${win ? '50s' : '80B'}.%(ext)s`);
@@ -119,7 +126,7 @@ function handleLine(m, job, line, isErr) {
         const name = line.slice(5).trim();
         job.lastPP = name;
         if (job.info.isLive && !job.cancelRequested) return;                  // preparations before the recording starts
-        if (name === 'MoveFiles' || name === 'MoveFilesAfterDownload') return;
+        if (['MoveFiles', 'MoveFilesAfterDownload', 'MetadataParser'].includes(name)) return;
         job.detail = { Merger: L('ממזג וידאו ואודיו…', 'Merging video and audio…'),
                        VideoConvertor: L('ממיר ל-H.264 (זה לוקח זמן)…', 'Converting to H.264 (this takes a while)…'),
                        ExtractAudio: job.opts.audioFormat === 'mp3' ? L('ממיר ל-MP3…', 'Converting to MP3…') : L('מעבד…', 'Processing…'),
@@ -152,6 +159,19 @@ function handleLine(m, job, line, isErr) {
 /// A live recording is asked to finish its file; anything else can stop at once (yt-dlp resumes from its parts).
 export function stop(job) {
     if (job.info.isLive) interrupt(job.process); else if (isWin) killTree(job.process); else interrupt(job.process);
+}
+
+/// Asks a download to stop and forces it only when it really does nothing any more: finishing the file of a long live
+/// recording can take minutes. Resolves when it has ended.
+export async function stopFully(job) {
+    const p = job.process, quiet = job.info.isLive ? 45 : 5;
+    stop(job);
+    for (let still = 0, last = -2; running(p); ) {
+        await sleep(1000);
+        const size = await partialSize(job);
+        if (job.info.isLive && size !== last) { last = size; still = 0; } else still++;
+        if (still >= quiet) { killTree(p); return; }
+    }
 }
 
 /// yt-dlp tells what it is about to download. If YouTube handed out far less than the video has, stop right here
@@ -242,7 +262,9 @@ function sameVideo(m, job, p) {
     const { id, url } = job.info, link = job.meta?.webpage_url ?? url, want = expectedDuration(job);
     const fits = changesLength(job.opts) || want == null || p.duration == null || Math.abs(p.duration - want) <= Math.max(2.5, want * 0.02)
         || p.duration < want;                            // shorter: a broken leftover, which validate() reports
-    if (p.source) return (p.source.includes(link) || (isYouTube(url) && !!id && p.source.includes(id))) && (!job.range || fits);
+    let plain = p.source;
+    try { plain = decodeURIComponent(p.source); } catch {}
+    if (p.source) return ([link, url].some((l) => p.source.includes(l) || plain.includes(l)) || (isYouTube(url) && !!id && p.source.includes(id))) && (!job.range || fits);
     const known = m.jobs.find((j) => j !== job && j.state === 'done' && j.output === job.output && j.info.id);
     if (known && (isYouTube(url) ? known.info.id !== id : known.info.url !== url)) return false;
     return fits;
@@ -292,24 +314,33 @@ async function removeSoon(file) {
         try { await unlink(file); return; } catch (e) { if (e.code === 'ENOENT') return; await sleep(150 * (i + 1)); }
     }
 }
-export const isPartial = (rest) => rest.endsWith('.part') || rest.endsWith('.ytdl') || rest.includes('.part-Frag')
-    || /^\.f[0-9]+(-[0-9a-z]+)?\.[A-Za-z0-9]+$/i.test(rest) || /^\.temp\.[A-Za-z0-9]+$/.test(rest);
+/// The separate picture and sound: ".f137.mp4", ".f251-10.webm", ".f140-drc.m4a", ".fhls-1080p.mp4" (kept with yt-dlp's -k).
+export const isPartial = (rest, keepStreams = false) => rest.endsWith('.part') || rest.endsWith('.ytdl') || rest.includes('.part-Frag')
+    || (!keepStreams && /^\.f([0-9]+(-[A-Za-z0-9]+)?|(hls|dash|http)-[\w-]+)\.[A-Za-z0-9]+$/.test(rest)) || /^\.temp\.[A-Za-z0-9]+$/.test(rest);
 
 /// Removes half-written pieces (finished files are never touched).
 async function cleanPartials(m, job) {
     if (!job.basePath) return;
+    const keep = (job.opts.extra ?? []).some((a) => a === '-k' || a === '--keep-video');
     for (const f of await workFiles(job)) {
         // a cover image fetched only to be embedded (the user didn't ask to keep it)
         const strayCover = !job.opts.thumb && !(job.opts.extra ?? []).some((a) => /^--write-(all-)?thumbnails?$/.test(a)) && ['.webp', '.jpg', '.png'].includes(f.rest);
         // subtitles fetched for a download that didn't finish (only the ones this download wrote)
         const straySubs = job.state !== 'done' && /^\.[A-Za-z]{2,3}(-[\w-]+)?\.(vtt|srt|srv\d|ttml|json3)$/.test(f.rest) && (await stat(f.file).catch(() => null))?.mtimeMs >= job.startedAt;
-        if (isPartial(f.rest) || strayCover || straySubs) await removeSoon(f.file);
+        if (isPartial(f.rest, keep) || strayCover || straySubs) await removeSoon(f.file);
     }
     // cancelled mid-download: the video's own (extras) folder goes too, if nothing is in it
     const parent = path.dirname(job.basePath);
     if (hasExtras(job.opts) && job.state !== 'done' && path.resolve(parent) !== path.resolve(jobDir(m, job))) {
         if (!(await readdir(parent).catch(() => ['?'])).length) await rmdir(parent).catch(() => {});
     }
+}
+
+/// Everything an attempt that was stopped for its low quality left behind (a short clip may even be finished before it
+/// stops). Files from before this run stay.
+async function dropStoppedAttempt(m, job) {
+    await cleanPartials(m, job);
+    for (const f of await workFiles(job)) if (((await stat(f.file).catch(() => null))?.birthtimeMs ?? 0) >= job.startedAt) await removeSoon(f.file);
 }
 
 // ---------- waiting ----------
@@ -433,7 +464,11 @@ async function tidySubs(job) {
         const lang = /^\.([A-Za-z]{2,3}(?:-[\w-]+)?)\.srt$/.exec(f.rest)?.[1];
         if (!lang || ((await stat(f.file).catch(() => null))?.mtimeMs ?? 0) < job.startedAt) continue;
         try {
-            if (job.range && !job.bridgeID && !job.info.isLive) await writeFile(f.file, cutSrt(await readFile(f.file, 'utf8'), job.range[0], job.range[1]));
+            if (job.range && !job.bridgeID && !job.info.isLive) {
+                const cut = cutSrt(await readFile(f.file, 'utf8'), job.range[0], job.range[1]);
+                if (!cut) { await removeSoon(f.file); continue; }              // nobody speaks in this part
+                await writeFile(f.file, cut);
+            }
             const he = f.file.replace(/\.iw((?:-[\w-]+)?)\.srt$/, '.he$1.srt');
             if (he !== f.file) await rename(f.file, he);
         } catch (e) { job.note(`subtitles: ${e.message}`); }
@@ -491,7 +526,7 @@ async function runFFmpeg(m, job, step, input) {
         job.note(`ffmpeg: ${shellJoin(args)} → ${out}`);
         m.changed();
         r = await runProcess(ff, ['-hide_banner', '-nostdin', '-y', '-i', input, ...args, '-progress', 'pipe:1', '-nostats', out], {
-            captureOut: false, started: (p) => { job.process = p; },
+            captureOut: false, started: (p) => { job.process = p; if (job.cancelRequested) killTree(p); },
             onLine: (line, isErr) => {
                 if (isErr) { if (line.trim()) lastErr = line; return; }
                 const us = /^out_time_us=(\d+)/.exec(line);
@@ -540,7 +575,7 @@ export async function runJob(m, job) {
         const res = await m.fetchJSON(job.info.url, { useCookies: cookiesActive(m, job), clientStep: job.fix.extractStep === 1 ? 1 : 0 });
         if (res.obj && res.obj._type !== 'playlist') {
             job.info = videoInfo(res.obj, job.info.url);         // (a stream that ended meanwhile downloads as a regular video)
-            Object.assign(o, { maxH264: job.info.maxH264, videoMax: job.info.maxHeight });
+            Object.assign(o, { maxH264: job.info.maxH264, videoMax: job.info.maxHeight, subTracks: job.info.subTracks[o.autoSubs === false ? 'own' : 'all'] });
         }
     }
     const fix = () => job.fix;
@@ -581,7 +616,7 @@ export async function runJob(m, job) {
 
         // a mistake in the advanced parameters won't fix itself by retrying: say which one
         if (r.status !== 0 && o.extra?.length) {
-            const bad = err.split('\n').find((l) => /yt-dlp\S*: error:|Unsafe conversion|Invalid format specification|Requested format is not available/.test(l));
+            const bad = err.split('\n').find((l) => /yt-dlp\S*: error:|Unsafe conversion|Invalid format specification/.test(l) || (overridesFormat(o) && l.includes('Requested format is not available')));
             if (bad) return fail(m, job, L(`yt-dlp לא קיבל את הפרמטרים המתקדמים: \u2066${bad}\u2069`, `yt-dlp rejected the advanced parameters: ${bad}`));
         }
         if (job.cancelRequested) {
@@ -596,6 +631,7 @@ export async function runJob(m, job) {
             job.output = job.existingFile;
             job.existingFile = null;
             await cleanPartials(m, job);
+            if (job.info.isLive) { renameForOther(); continue; }              // an earlier recording of the same stream: keep both
             const { v } = await validate(m, job, true);
             if (v === 'ok') {
                 // an ffmpeg step was asked for: run it on the existing file
@@ -613,7 +649,7 @@ export async function runJob(m, job) {
         if (job.qualityAbort) {
             const gap = job.qualityAbort;
             job.qualityAbort = null;
-            await cleanPartials(m, job);
+            await dropStoppedAttempt(m, job);
             if (await qualityRemedy(m, job, gap)) continue;
             fix().acceptLow = true;                     // nothing gave more → take the best there was, and say so
             job.qualityUncertain = !gap.certain;
@@ -636,6 +672,8 @@ export async function runJob(m, job) {
             };
             if (v === 'ok') {
                 if (failure) return finish(m, job, L('הסרטון ירד, אבל חלק מהתוספות נכשלו', 'The video was saved, but some extras failed'), true);
+                // nobody stopped it: the stream ended, or the connection to it did
+                if (job.info.isLive) return finish(m, job, L('השידור הסתיים או התנתק. ההקלטה נשמרה', 'The stream ended or disconnected. Recording saved'));
                 return finish(m, job, ...successNote(m, job));
             }
             if (v === 'otherVideo') { renameForOther(); continue; }

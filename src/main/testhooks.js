@@ -23,8 +23,9 @@ export function run({ m, win, settingsWin, openSettings, leave, writeFileSync })
     wire.on('error', () => {});
     createInterface({ input: wire }).on('error', () => {}).on('line', async (line) => {
         let r;
-        try { const s = JSON.parse(line); r = { ok: true, value: await steps[s.do](s) }; } catch (e) { r = { ok: false, error: e.message }; }
-        wire.write(JSON.stringify(r) + '\n');
+        const s = JSON.parse(line);
+        try { r = { ok: true, value: await steps[s.do](s) }; } catch (e) { r = { ok: false, error: e.message }; }
+        wire.write(JSON.stringify({ ...r, id: s.id }) + '\n');          // a step that waits (a question) doesn't hold up the others
     });
-    wire.write('{"ready":true}\n');
+    wire.write('{"id":0}\n');
 }

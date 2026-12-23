@@ -29,5 +29,11 @@ nsis:
   installerLanguages: [en_US, he_IL]
   differentialPackage: false
   packElevateHelper: false
+  include: build/uninstall.nsh
+electronFuses:
+  runAsNode: false                       # DaVinci's own Electron may pass ELECTRON_RUN_AS_NODE on to YTD
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
 publish: null
 npmRebuild: false

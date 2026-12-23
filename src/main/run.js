@@ -8,14 +8,16 @@ import { Tools } from './tools.js';
 /// Splits a byte stream into lines (on \n or \r); a character cut between two chunks stays whole.
 export function lineReader(handler) {
     const dec = new StringDecoder('utf8');
-    let buf = '';
+    let held = [];                   // pieces of a line that hasn't ended yet, joined once (a long list's details are one huge line)
     const eat = (s) => {
-        buf += s;
-        const parts = buf.split(/[\r\n]/);
-        buf = parts.pop();
+        const parts = s.split(/[\r\n]/);
+        held.push(parts[0]);
+        if (parts.length === 1) return;
+        parts[0] = held.join('');
+        held = [parts.pop()];
         for (const l of parts) if (l) handler(l);
     };
-    return { feed: (d) => eat(dec.write(d)), flush: () => { eat(dec.end()); if (buf) handler(buf); buf = ''; } };
+    return { feed: (d) => eat(dec.write(d)), flush: () => { eat(dec.end()); const l = held.join(''); held = []; if (l) handler(l); } };
 }
 
 export const running = (p) => !!p && p.exitCode === null && p.signalCode === null;
@@ -24,12 +26,13 @@ export const running = (p) => !!p && p.exitCode === null && p.signalCode === nul
 /// `onLine(line, isErr)`. Never throws: a program that can't start gives status -1.
 export function runProcess(exe, args, { captureOut = true, maxErr = 512 * 1024, started, onLine, cwd } = {}) {
     return new Promise((resolve) => {
-        let p, out = '', err = '', settled = false;
-        const end = (status) => { if (!settled) { settled = true; resolve({ status, out, err }); } };
+        let p, err = '', settled = false;
+        const out = [];
+        const end = (status) => { if (!settled) { settled = true; resolve({ status, out: out.join(''), err }); } };
         try {
             p = spawn(exe, args, { env: Tools.env, cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
         } catch (e) { err = String(e.message); return end(-1); }
-        const o = lineReader((l) => { if (captureOut) out += l + '\n'; onLine?.(l, false); });
+        const o = lineReader((l) => { if (captureOut) out.push(l, '\n'); onLine?.(l, false); });
         const e = lineReader((l) => { err += l + '\n'; if (err.length > maxErr) err = err.slice(-maxErr / 2); onLine?.(l, true); });
         p.stdout.on('data', o.feed);
         p.stderr.on('data', e.feed);

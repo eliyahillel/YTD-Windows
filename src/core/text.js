@@ -16,8 +16,9 @@ export function isNewer(a, b) {
 
 // ---------- times ----------
 
-/// "1m30s", "1:30", "90" (seconds) → seconds, or null. Used for `?t=` in links.
-export function parseTime(raw) {
+/// "1m30s", "1:30", "90" (seconds) → seconds, or null. Used for `?t=` in links. Nothing lasts a thousand hours.
+export function parseTime(raw) { const t = readTime(raw); return t != null && t <= 3.6e6 ? t : null; }
+function readTime(raw) {
     const s = String(raw).replace(/ /g, '').toLowerCase();
     if (!s) return null;
     if (/^([0-9]+(\.[0-9]+)?[hms])+$/.test(s)) {
@@ -35,7 +36,8 @@ export function parseTypedTime(raw) {
     const s = String(raw).replace(/ /g, '');
     if (/^[0-9]+$/.test(s)) {
         const d = s.padStart(6, '0');
-        return Number(d.slice(0, -4)) * 3600 + Number(d.slice(-4, -2)) * 60 + Number(d.slice(-2));
+        const t = Number(d.slice(0, -4)) * 3600 + Number(d.slice(-4, -2)) * 60 + Number(d.slice(-2));
+        return t <= 3.6e6 ? t : null;
     }
     return parseTime(raw);
 }

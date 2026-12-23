@@ -50,7 +50,7 @@ export class Bridge {
         if (!info) return say('failed', problem);
         const o = newOptions({ kind: r.kind === 'audio' ? 'audio' : 'video', maxHeight: r.maxHeight ?? 0, codec: CODECS.includes(r.codec) ? r.codec : 'h264',
                                audioFormat: r.audioFormat === 'mp3' ? 'mp3' : 'm4a', subs: ['creator', 'auto'].includes(r.subs), autoSubs: r.subs === 'auto',
-                               maxH264: info.maxH264, videoMax: info.maxHeight, embed: this.m.s.embedMeta });
+                               maxH264: info.maxH264, videoMax: info.maxHeight, subTracks: info.subTracks[r.subs === 'auto' ? 'all' : 'own'], embed: this.m.s.embedMeta });
         let range = null;
         if (r.start != null) {
             const h = Math.max(0, r.handles ?? 0);

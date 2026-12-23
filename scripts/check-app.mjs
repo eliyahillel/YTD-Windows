@@ -174,6 +174,70 @@ const cases = {
         assert.ok(seconds(live.output) > 4, String(seconds(live.output)));
         assert.equal(out(a).length, 2, out(a).join());
     },
+    async 'clicking through the window'(a) {
+        const click = async (text, inside = 'body') => assert.equal(await a.js(`(() => { const b = [...document.querySelectorAll('${inside} button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(text)}) || x.title === ${JSON.stringify(text)}); if (!b) return 'no button; there are: ' + [...document.querySelectorAll('${inside} button')].map((x) => x.textContent || x.title).join(' | '); b.click(); return 'ok'; })()`), 'ok', text);
+        const type = (sel, text) => a.js(`(() => { const i = document.querySelector('${sel}'); i.focus(); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+        const enter = (sel) => a.js(`document.querySelector('${sel}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+        while (!await a.js(`!!document.querySelector('.linkfield input')`)) await a.sleep(100);
+        // not a link: said only after Enter
+        await type('.linkfield input', 'hello there');
+        await a.sleep(300);
+        assert.ok(!(await a.state()).fetchError);
+        await enter('.linkfield input');
+        await a.until((s) => /look like a link/.test(s.fetchError ?? ''), 5000);
+        // Enter before the details arrive: the download starts by itself; audio chosen by a click
+        await click('Audio');
+        await type('.linkfield input', site + 'movie.mp4');
+        await a.sleep(100);
+        await enter('.linkfield input');
+        let s = await a.until((x) => x.jobs[0]?.state === 'done', 40_000);
+        assert.ok(s.jobs[0].output.endsWith('.mp3'));
+        await a.sleep(200);
+        assert.equal(await a.js(`document.querySelector('.linkfield input').value`), '', 'the field empties itself');
+        // a whole command pasted into the link field: parameters go to Advanced, the link stays
+        await type('.linkfield input', `yt-dlp -r 9M --no-mtime ${site}slow.mp4`);
+        s = await a.until((x) => x.info, 40_000);
+        assert.deepEqual([s.url, s.settings.advText, s.advancedCount], [site + 'slow.mp4', '-r 9M --no-mtime', 1]);
+        await a.sleep(200);
+        assert.equal(await a.js(`document.querySelector('.linkfield input').value`), site + 'slow.mp4');
+        // a clip time typed as digits
+        await click('Clip only');
+        await a.sleep(200);
+        await type('.time', '5');
+        await a.js(`document.querySelector('.time').dispatchEvent(new FocusEvent('blur'))`);         // (an invisible window has no real focus)
+        await a.until((x) => x.ranges[0].start === '00:05', 5000);
+        await click('Clip only');
+        await click('Download');
+        await a.until((x) => x.jobs[0].progress > 0, 40_000);
+        // closing during a download asks first
+        await a.send({ do: 'leave' });
+        await a.until((x) => x.modal, 5000);
+        await a.sleep(200);
+        await click('Keep downloading', '.question');
+        await a.until((x) => !x.modal && x.jobs[0].state === 'running', 5000);
+        await click('Cancel', '.job');
+        await a.until((x) => x.jobs[0].state === 'cancelled', 20_000);
+        assert.equal(s.advancedCount, 1);
+        await click('Advanced');
+        await a.sleep(200);
+        await click('Reset all', '.sheet');
+        await click('Done', '.sheet');
+        await a.until((x) => x.advancedCount === 0, 5000);
+        await click('Clear list');
+        await a.until((x) => x.jobs.length === 0, 5000);
+        await a.send({ do: 'leave' });                    // nothing running: it just closes
+        await new Promise((r) => (a.p.exitCode !== null ? r() : a.p.once('exit', r)));
+    },
+    async 'the first download says where files go'(a) {
+        await a.act('url', site + 'movie.mp4');
+        await a.until((s) => s.info, 40_000);
+        a.act('download');
+        let s = await a.until((x) => x.modal, 5000);
+        assert.ok(s.modal.title.startsWith('Downloads are saved in') && !s.jobs.length);
+        await a.act('answer', s.modal.id, 1);             // "Choose another folder…"
+        s = await ended(a);
+        assert.equal(path.dirname(s.jobs[0].output), F('chosen'));
+    },
     async 'the DaVinci bridge'(a) {
         const dir = path.join(a.data, 'bridge'), outDir = path.join(a.data, 'פרויקט 1');
         const ask = (r) => writeFileSync(path.join(dir, 'jobs', r.id + '.json'), JSON.stringify(r)), st = (id) => { try { return JSON.parse(readFileSync(path.join(dir, 'status', id + '.json'), 'utf8')); } catch { return {}; } };
@@ -197,7 +261,7 @@ await Promise.all(Array.from({ length: 4 }, async () => {        // four apps at
     for (let n; (n = todo.shift());) {
         const t = Date.now();
         let a;
-        try { a = await launch({ YTD_LANG: 'en' }); await cases[n](a); console.log(`✔ ${n} (${((Date.now() - t) / 1000).toFixed(0)}s)`); } catch (e) { bad++; console.log(`✖ ${n}\n  ${String(e.message).split('\n').slice(0, 30).join('\n  ')}`); }
+        try { a = await launch({ YTD_LANG: 'en', ...(n.startsWith('the first download') && { YTD_FOLDERNOTICE: '1', YTD_CHOOSE: F('chosen') }) }); await cases[n](a); console.log(`✔ ${n} (${((Date.now() - t) / 1000).toFixed(0)}s)`); } catch (e) { bad++; console.log(`✖ ${n}\n  ${String(e.message).split('\n').slice(0, 30).join('\n  ')}`); }
         finally { await a?.quit().catch(() => {}); if (a) rmSync(a.data, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
     }
 }));
