@@ -28,5 +28,6 @@ nsis:
   deleteAppDataOnUninstall: false
   installerLanguages: [en_US, he_IL]
   differentialPackage: false
+  packElevateHelper: false
 publish: null
 npmRebuild: false

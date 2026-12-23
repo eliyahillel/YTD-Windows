@@ -19,13 +19,13 @@ jobs:
       - run: npm run vendor
       - run: npm test
       - run: node scripts/check-windows.mjs
-        if: always()
+        if: ${{ !cancelled() }}
         timeout-minutes: 3
       - run: node scripts/check-app.mjs
-        if: always()
+        if: ${{ !cancelled() }}
         timeout-minutes: 6
       - run: node scripts/check-panel.mjs panel.png
-        if: always()
+        if: ${{ !cancelled() }}
         timeout-minutes: 3
   installer:
     runs-on: windows-latest
@@ -41,15 +41,14 @@ jobs:
       - run: node scripts/shots.mjs shots
         timeout-minutes: 3
       - run: npm run dist
-        if: always()
+        env: { YTD_FAST: 1 }
+        if: ${{ !cancelled() }}
       - run: node scripts/check-installer.mjs
-        if: always()
+        if: ${{ !cancelled() }}
         timeout-minutes: 5
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ !cancelled() }}
         with:
           name: windows
           retention-days: 7
-          path: |
-            shots
-            dist/YTD-Setup.exe
+          path: shots
