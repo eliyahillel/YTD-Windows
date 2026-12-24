@@ -27,14 +27,16 @@ const sound = (f) => probe(f).streams.find((x) => x.codec_type === 'audio');
 const done = (s, n) => assert.deepEqual(s.jobs.map((j) => j.state), Array(n).fill('done'), s.jobs.map(story).join('\n\n'));
 const type = (a, text) => a.js(`(() => { const i = document.querySelector('.linkfield input'); i.focus(); i.select(); document.execCommand('insertText', false, ${JSON.stringify(text)}); return i.value; })()`);
 
+/// Waits until the window shows it: how long that takes depends on the computer.
+const soon = async (a, code) => { for (let i = 0; !await a.js(code); i++) { if (i > 100) throw new Error('never came true: ' + code); await a.sleep(100); } };
+
 const cases = {
     async 'several links in one paste, and Enter at once'(a) {
-        while (!await a.js(`!!document.querySelector('.linkfield input')`)) await a.sleep(100);
+        await soon(a, `!!document.querySelector('.linkfield input')`);
         await type(a, `${site}movie.mp4\n${site}other.mp4,${site}movie.mp4\n`);
         let s = await a.until((x) => x.links === 2, 5000);
         assert.ok(s.canDownload && !s.fetching);
-        await a.sleep(200);
-        assert.match(await a.js(`document.querySelector('.go').textContent`), /Download 2/);
+        await soon(a, `document.querySelector('.go').textContent.includes('Download 2')`);
         await a.js(`document.querySelector('.linkfield input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
         s = await a.until((x) => x.jobs.length === 2, 5000);
         assert.equal(s.url, '');
@@ -85,13 +87,12 @@ const cases = {
         await a.act('set', 'kind', 'audio');
         await a.act('url', site + 'list6.xml');
         await a.until((x) => x.playlist, 40_000);
-        const press = (text) => a.js(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes(${JSON.stringify(text)})); if (!b) throw new Error('no ' + ${JSON.stringify(text)}); b.click(); })()`);
-        await a.sleep(200);
+        const press = (text) => soon(a, `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes(${JSON.stringify(text)})); b?.click(); return !!b; })()`), chosen = (n) => soon(a, `document.querySelectorAll('.pick.on').length === ${n}`);
         await press('Choose videos');
-        await a.sleep(400);
+        await chosen(6);
         await press('Clear all');
-        await a.sleep(100);
-        for (const [i, shift] of [[1, false], [3, true], [2, false]]) { await a.js(`document.querySelectorAll('.pick')[${i}].dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: ${shift} }))`); await a.sleep(100); }
+        await chosen(0);
+        for (const [i, shift, n] of [[1, false, 1], [3, true, 3], [2, false, 2]]) { await a.js(`document.querySelectorAll('.pick')[${i}].dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: ${shift} }))`); await chosen(n); }
         await press('Done');
         let s = await a.until((x) => x.playlist?.chosen === 2, 5000);
         await a.act('download');
@@ -269,10 +270,9 @@ const cases = {
     },
     async 'searching a long list'(a) {
         await a.send({ do: 'rows', rows: Array.from({ length: 12 }, (_, i) => ({ state: 'done', title: i % 3 ? `Video ${i}` : `ראיון עִם דָּוִד ${i}`, subtitle: 'MP3', detail: 'Done' })) });
-        while (!await a.js(`!!document.querySelector('.search input')`)) await a.sleep(100);
+        await soon(a, `!!document.querySelector('.search input')`);
         await a.js(`(() => { const i = document.querySelector('.search input'); i.value = 'דוד ראיון'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-        await a.sleep(200);
-        assert.equal(await a.js(`document.querySelectorAll('.job').length`), 4);
+        await soon(a, `document.querySelectorAll('.job').length === 4`);
         assert.equal(await a.js(`[...document.querySelectorAll('.list button')].some((b) => b.textContent === 'Clear list')`), false, 'no clearing of what is out of sight');
     },
 };
