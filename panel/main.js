@@ -1,6 +1,6 @@
 // YTD panel for DaVinci Resolve Studio (a Workflow Integration plugin).
 // The YTD app does the downloading; this panel asks it for a download through files in
-// %APPDATA%\YTD\bridge, then imports the finished file into the open project:
+// YTD's own folder (bridge/, see platform.js), then imports the finished file into the open project:
 // a "YTD" bin (optionally one sub-bin per video or channel), clip metadata, chapter markers,
 // In/Out on the clip, and optionally onto the timeline.
 
@@ -8,7 +8,8 @@ const { app, BrowserWindow, ipcMain, dialog, clipboard, shell, nativeImage } = r
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { SUPPORT, appLanguage, ffmpegPath, launchYTD, samePath, isRoot, safeFolder, execFile } = require('./platform.js');
+const { execFile } = require('child_process');
+const { SUPPORT, appLanguage, ffmpegPath, launchYTD, samePath, isRoot, safeFolder } = require('./platform.js');
 const WorkflowIntegration = require('./WorkflowIntegration.node');
 const { suggestFolders } = require('./suggest.js');
 const { tcToFrames, prettyDate, srtTime, parseSrt, indexKey, legacyKey, keyFields, clipFrames, ratesFit, subtitleFiles } = require('./helpers.js');
@@ -719,7 +720,7 @@ async function again(_e, key, choices) {
     return { ok: true, id, title: e.title };
 }
 
-/// A picture of the file (the embedded cover, or a frame), from Windows's own thumbnails. Cached (up to 80); null for none.
+/// A picture of the file (the embedded cover, or a frame), from the system's own thumbnails. Cached (up to 80); null for none.
 const thumbCache = new Map();
 async function fileThumb(file) {
     if (!file || !fs.existsSync(file)) return null;
@@ -767,7 +768,9 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-    app.setAppUserModelId?.('com.eliyahillel.ytd.panel');      // a taskbar button of its own, with the YTDavinci icon
+    // the panel runs as its own app (Electron): the YTDavinci icon in the Dock, or a taskbar button of its own
+    if (app.dock) app.dock.setIcon(nativeImage.createFromPath(path.join(__dirname, 'icon.png')));
+    else app.setAppUserModelId?.('com.eliyahillel.ytd.panel');
     restoredRows = loadPending();
     // the page asks for these once it is ready (the window's first focus comes before that)
     ipcMain.handle('ytd:init', async () => ({ hebrew: hebrew(), settings: settings(), pending: restoredRows, link: await freshLink().catch(() => null) }));

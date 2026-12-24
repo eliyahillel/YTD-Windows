@@ -55,7 +55,7 @@ test('arguments', () => {
     eq(a.at(-1), 'https://youtu.be/a'); eq(a.slice(-3, -1), ['-r', '5M']);
     assert.ok(a.includes('--no-embed-chapters') && !a.includes('--embed-chapters'), 'a clip has no chapters');
     eq(val(a, '--download-sections'), '*60.000-90.500');
-    assert.match(val(a, '-o'), /^C:\\Users\\dana\\Downloads\\YTD 100%%\/%\(title\)\.\d+s \[1\.00-01\.30\.5\]%\(ytd_tag& \[\{\}\]\|\)s\.%\(ext\)s$/);
+    assert.match(val(a, '-o'), /^C:\\Users\\dana\\Downloads\\YTD 100%%\/%\(title\)\.\d+s \[1\.00-1\.30,5\]%\(ytd_tag& \[\{\}\]\|\)s\.%\(ext\)s$/);
     eq(val(a, '-P'), m.s.outputDir);
 });
 

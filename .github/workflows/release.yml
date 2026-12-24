@@ -1,0 +1,75 @@
+# Builds the installer that a release will hand out and tries that very file: the update from the previous version, then
+# everything else on a bare computer. Publishes nothing. Started by scripts/release.mjs, which takes the file from here.
+name: Release build
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: 'The version, as in package.json', required: true }
+      from: { description: 'Tag of the release people have now (empty: there is none yet)', default: '' }
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - uses: actions/cache@v6
+        with: { path: vendor, key: "vendor-${{ hashFiles('scripts/vendor.mjs') }}" }
+      - run: npm run vendor
+      - run: npm test
+      - run: npm run dist
+      - run: node scripts/build-info.mjs out
+        env: { VERSION: '${{ inputs.version }}' }
+      - uses: actions/upload-artifact@v7
+        with: { name: setup, path: out, retention-days: 3, compression-level: 0 }
+      - name: Before the first release, the same app under an older number stands in for the previous version
+        if: ${{ !inputs.from }}
+        shell: bash
+        env: { YTD_FAST: '1' }
+        run: npm version 0.0.1 --no-git-tag-version && npm run dist
+      - uses: actions/upload-artifact@v7
+        if: ${{ !inputs.from }}
+        with: { name: previous, path: dist/YTD-Setup.exe, retention-days: 1, compression-level: 0 }
+  update:
+    needs: build
+    strategy: { matrix: { os: [windows-2022, windows-2025] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with: { name: setup, path: dist }
+      - name: The version people have now
+        if: ${{ inputs.from }}
+        shell: bash
+        env: { GH_TOKEN: '${{ github.token }}', FROM: '${{ inputs.from }}' }
+        run: gh release download "$FROM" --repo "$GITHUB_REPOSITORY" --pattern YTD-Setup.exe --dir previous
+      - uses: actions/download-artifact@v8
+        if: ${{ !inputs.from }}
+        with: { name: previous, path: previous }
+      - run: node scripts/check-installer.mjs
+        env: { YTD_FROM: '${{ github.workspace }}\previous\YTD-Setup.exe' }
+  bare:
+    needs: build
+    strategy: { matrix: { os: [windows-2022, windows-2025] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults: { run: { shell: cmd } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v8
+        with: { name: setup, path: dist }
+      - run: node scripts/kit.mjs && xcopy /E /I /Q dist\kit C:\kit
+      - name: The kit, with only what comes with Windows
+        env: { PATH: 'C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0', CI: '1' }
+        run: |
+          cd /d C:\kit
+          call run.cmd

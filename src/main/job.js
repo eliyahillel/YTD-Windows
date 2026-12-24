@@ -1,7 +1,7 @@
 // One download: what was asked for, where it stands, and how it is saved between launches.
 import { randomUUID } from 'node:crypto';
 import { L } from '../core/lang.js';
-import { fieldTime, formatTime } from '../core/text.js';
+import { formatTime } from '../core/text.js';
 import { needsConversion, newOptions, optionsSummary } from '../core/options.js';
 import { expectedRes, formatsUnknown, historyInfo } from '../core/info.js';
 
@@ -126,9 +126,12 @@ export class Job {
         const name = (this.rangeName ?? '').replace(/[\/:\\?%*|"<>\[\]\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
         return name ? [...name].slice(0, 40).join('').trim() + (this.nameTimes ? ` ${this.timesLabel}` : '') : this.timesLabel;
     }
-    /// "1.20-1.35". Parts of a second count, or two short clips would get the same name.
+    /// "1.20-1.35", or "1.20,4-1.35". Parts of a second count, or two short clips would get the same name.
     get timesLabel() {
-        const t = (v) => (Number.isInteger(v) ? formatTime(v) : fieldTime(v)).replaceAll(':', '.');
+        const t = (v) => {
+            const ms = Math.round((v - Math.floor(v)) * 1000);
+            return ms > 0 && ms < 1000 ? formatTime(Math.floor(v)).replaceAll(':', '.') + ',' + String(ms).padStart(3, '0').replace(/0+$/, '') : formatTime(v).replaceAll(':', '.');
+        };
         return `${t(this.range[0])}-${this.range[1] != null ? t(this.range[1]) : 'end'}`;
     }
 

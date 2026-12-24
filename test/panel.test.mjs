@@ -1,15 +1,17 @@
-// Automated unit tests for DaVinciPlugin (YTDavinci) pure modules.
-// The same tests as the Mac app's, plus what is different on Windows.
+// Unit tests for the YTDavinci panel's pure modules, with macOS and Windows rules on any computer.
+// Run: node --test Tests/davinci.test.mjs   (YTD-Windows runs a copy of this file on its copy of the panel, see sync.mjs)
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
-const { safeFolder } = require('../panel/platform.js');
-const { suggestFolders } = require('../panel/suggest.js');
-const { tcToFrames, prettyDate, srtTime, parseTime, readSrt, parseSrt, indexKey, legacyKey, clipFrames, ratesFit, subtitleFiles } = require('../panel/helpers.js');
+const panel = existsSync(new URL('../DaVinciPlugin', import.meta.url)) ? '../DaVinciPlugin/' : '../panel/';     // the Mac's folder, or the Windows copy
+const { suggestFolders } = require(panel + 'suggest.js');
+const { safeFolder } = require(panel + 'platform.js');
+const { tcToFrames, prettyDate, srtTime, parseTime, readSrt, parseSrt, indexKey, legacyKey, clipFrames, ratesFit, subtitleFiles } = require(panel + 'helpers.js');
 
 test('tcToFrames handles non-drop and drop-frame timecodes', () => {
     assert.equal(tcToFrames('01:00:00:00', 25), 90000);
@@ -99,7 +101,36 @@ test('indexKey ignores irrelevant fields for audio vs video', () => {
     assert.equal(indexKey(v1), indexKey(v2));
 });
 
-test('where to save: next to the footage, never in a general folder', () => {
+test('suggestFolders places YTD next to media subfolders and excludes home/system dirs', () => {
+    const home = '/Users/alice', P = path.posix;
+    const files = [
+        { path: '/Volumes/Work/ClientA/Footage/CamA/clip1.mov', weight: 1 },
+        { path: '/Volumes/Work/ClientA/Footage/CamB/clip2.mov', weight: 1 },
+        { path: '/Volumes/Work/ClientA/Audio/lav.wav', weight: 0.5 },
+    ];
+    const res = suggestFolders(files, { home, P });
+    assert.equal(res[0].folder, '/Volumes/Work/ClientA/YTD');
+
+    // Hebrew footage folders
+    const heFiles = [
+        { path: '/Volumes/SSD/חתונה 2026/צילומים/a.mp4', weight: 1 },
+        { path: '/Volumes/SSD/חתונה 2026/חומרים/b.mp4', weight: 1 },
+    ];
+    assert.equal(suggestFolders(heFiles, { home, P })[0].folder, '/Volumes/SSD/חתונה 2026/YTD');
+
+    // General user folders must never be suggested
+    const general = [
+        { path: '/Users/alice/Downloads/a.mp4', weight: 1 },
+        { path: '/Users/alice/Desktop/b.mp4', weight: 1 },
+        { path: '/Users/alice/Library/Caches/x/c.mp4', weight: 1 },
+        { path: '/tmp/d.mp4', weight: 1 },
+    ];
+    assert.deepEqual(suggestFolders(general, { home, P }), []);
+    // a whole drive for the project is fine
+    assert.equal(suggestFolders([{ path: '/Volumes/Job/a.mp4', weight: 1 }], { home, P })[0].folder, '/Volumes/Job/YTD');
+});
+
+test('suggestFolders with Windows paths', () => {
     const P = path.win32, home = 'C:\\Users\\dana', f = (...p) => p.map((x) => ({ path: x, weight: 1 })), first = (files) => suggestFolders(files, { home, P, exclude: [home + '\\Downloads\\YTD'] }).map((s) => s.folder);
     assert.equal(first(f('D:\\ClientA\\Footage\\CamA\\1.mov', 'D:\\ClientA\\Footage\\CamB\\2.mov', 'D:\\ClientA\\Audio\\lav.wav'))[0], 'D:\\ClientA\\YTD');
     assert.equal(first(f('E:\\חתונה 2026\\צילומים\\a.mp4', 'E:\\חתונה 2026\\חומרים\\b.mp4'))[0], 'E:\\חתונה 2026\\YTD');
@@ -110,8 +141,9 @@ test('where to save: next to the footage, never in a general folder', () => {
     for (const d of ['C:\\a.mp4', 'C:\\Windows\\Media\\a.wav', 'c:\\users\\DANA\\a.mp4']) assert.deepEqual(first(f(d)).filter((x) => !x.includes('Media')), [], d);
 });
 
-test('a project name as a folder', () => {
-    for (const [n, w] of [['Wedding: day 1/2', 'Wedding- day 1-2'], ['CON', '_CON'], ['Film...', 'Film'], ['', 'Project'], ['חתונה "2026"?', 'חתונה -2026--']]) assert.equal(safeFolder(n), w);
+test('a project name as a folder name', () => {
+    for (const [n, w] of [['Wedding: day 1/2', 'Wedding- day 1-2'], ['CON', '_CON'], ['Film...', 'Film'], ['', 'Project'], ['חתונה "2026"?', 'חתונה -2026--']]) assert.equal(safeFolder(n, true), w);
+    for (const [n, w] of [['Wedding: day 1/2', 'Wedding- day 1-2'], ['', 'Project'], ['Film?', 'Film?']]) assert.equal(safeFolder(n, false), w);
 });
 
 test('parseSrt keeps a line that is really said twice', () => {

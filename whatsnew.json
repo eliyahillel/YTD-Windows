@@ -1,10 +1,15 @@
 {
+  "about": "Written by sync.mjs from shared/whatsnew.json. Edit that one.",
   "versions": [
     {
-      "version": "1.0.0",
+      "version": "1.2.2",
       "date": "2026-12-23",
       "items": [
-        { "icon": "monitor", "he": "YTD ל-Windows: כל מה שיש בגרסת המק, כולל הפאנל ל-DaVinci Resolve Studio", "en": "YTD for Windows: everything the Mac version does, including the DaVinci Resolve Studio panel" }
+        {
+          "icon": "monitor",
+          "he": "YTD ל-Windows: כל מה שיש בגרסת המק, כולל הפאנל ל-DaVinci Resolve Studio",
+          "en": "YTD for Windows: everything the Mac version does, including the DaVinci Resolve Studio panel"
+        }
       ]
     }
   ]

@@ -8,7 +8,7 @@ import { L } from '../core/lang.js';
 import { asciiName, fileSize, formatTime, isYouTube } from '../core/text.js';
 import { MTIME_FLAG, hebrewToo, shellJoin } from '../core/advanced.js';
 import { classify, friendlyError } from '../core/errors.js';
-import { changesLength, extraArgs, hasExtras, needsConversion, optionArgs, overriddenExtension, overridesFormat, plainNames, wantsUploadDate } from '../core/options.js';
+import { changesLength, convertedTo, extraArgs, hasExtras, needsConversion, optionArgs, overriddenExtension, overridesFormat, plainNames, wantsUploadDate } from '../core/options.js';
 import { formatsUnknown, recordsInMpegts, sameVideoLink, videoInfo } from '../core/info.js';
 import { cutSrt } from '../core/srt.js';
 import { env, isWin, shortHome } from './env.js';
@@ -648,7 +648,12 @@ export async function runJob(m, job) {
         }
         if (job.cancelRequested) {
             // stopping a live recording keeps what was recorded so far
-            if (job.info.isLive && (await validate(m, job, false)).v === 'ok') return finish(m, job, L('ההקלטה נשמרה', 'Recording saved'));
+            if (job.info.isLive) {
+                const { v } = await validate(m, job, false);
+                if (v === 'ok') return finish(m, job, L('ההקלטה נשמרה', 'Recording saved'));
+                if (v === 'noVideo') return finish(m, job, L('ההקלטה נשמרה, אבל בלי תמונה', 'Recording saved, but without a picture'), true);
+                if (v === 'noAudio') return finish(m, job, L('ההקלטה נשמרה, אבל בלי קול', 'Recording saved, but without sound'), true);
+            }
             if (job.cancelledByUser) await cleanPartials(m, job);
             return markCancelled(m, job);
         }
@@ -758,10 +763,11 @@ export async function runJob(m, job) {
                 job.detail = L('ההמרה המהירה נכשלה. מנסה המרה רגילה (איטית יותר)…', 'Fast conversion failed. Trying the regular (slower) one…');
                 continue;
             }
-            const mkv = job.basePath && `${stem(job.basePath)}.mkv`;           // both encoders failed → better the original than nothing
-            if (exists(mkv)) {
-                job.output = mkv;
-                return finish(m, job, L('ההמרה ל-H.264 נכשלה. הקובץ נשמר בקודק המקורי (MKV).', 'Converting to H.264 failed. Saved in the original codec (MKV).'), true);
+            // both encoders failed → better the original than nothing
+            const type = convertedTo(job.opts) === 'mkv' ? 'mp4' : 'mkv', original = job.basePath && `${stem(job.basePath)}.${type}`;
+            if (exists(original)) {
+                job.output = original;
+                return finish(m, job, L(`ההמרה ל-H.264 נכשלה. הקובץ נשמר בקודק המקורי (${type.toUpperCase()}).`, `Converting to H.264 failed. Saved in the original codec (${type.toUpperCase()}).`), true);
             }
             return fail(m, job, friendlyError(lastError, f));
         }

@@ -181,7 +181,9 @@ function showMain() {
 /// Closing the window quits the app. Downloads in progress: ask first. A live recording gets time to finish its file.
 async function leave() {
     if (m.hasActive) {
-        const i = await m.ask({ title: L('יש הורדות פעילות', 'Downloads are in progress'), text: L('לצאת ולבטל אותן?', 'Quit and cancel them?'),
+        const recording = m.jobs.some((j) => j.isActive && j.info.isLive);
+        const i = await m.ask({ title: L('יש הורדות פעילות', 'Downloads are in progress'),
+                                text: recording ? L('לצאת? ההקלטה החיה תיעצר ותישמר, ושאר ההורדות יבוטלו.', 'Quit? The live recording stops and is saved; other downloads are cancelled.') : L('לצאת ולבטל אותן?', 'Quit and cancel them?'),
                                 buttons: [L('צא', 'Quit'), L('המשך להוריד', 'Keep downloading')], primary: 1 });
         if (i !== 0) return;
         const live = m.jobs.filter((j) => j.isActive && j.info.isLive);

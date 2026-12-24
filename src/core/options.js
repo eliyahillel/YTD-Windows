@@ -50,7 +50,7 @@ export function extraArgs(o, isLive = false) {
     return ex.filter((a, i) => !flags.includes(a) && !flags.includes(ex[i - 1]) && !flags.some((f) => a.startsWith(f + '=')));
 }
 /// The file type a conversion to H.264 ends in: MP4, or the MKV/MOV asked for in Advanced.
-function convertedTo(o) {
+export function convertedTo(o) {
     const t = extraValue(o, '--remux-video') ?? extraValue(o, '--recode-video') ?? extraValue(o, '--merge-output-format');
     return ['mkv', 'mov'].includes(t) ? t : 'mp4';
 }
@@ -63,7 +63,8 @@ export function overriddenExtension(o) {
     // "-t mp3" and "-x --audio-format mp3" also decide the file's type
     const after = (...f) => { const i = ex.findIndex((a) => f.includes(flagName(a))); return i < 0 ? null : ex[i].includes('=') ? ex[i].split('=')[1] : ex[i + 1] ?? null; };
     const preset = { mp3: 'mp3', aac: 'm4a', mp4: 'mp4', mkv: 'mkv' }[after('-t', '--preset-alias') ?? ex.find((a) => /^-t\w/.test(a))?.slice(2)];
-    return preset ?? (ex.some((a) => ['-x', '--extract-audio'].includes(a)) ? { aac: 'm4a', alac: 'm4a', vorbis: 'ogg' }[after('--audio-format')] ?? after('--audio-format') : null);
+    const audio = ex.some((a) => ['-x', '--extract-audio'].includes(a)) ? after('--audio-format') : null;
+    return preset ?? (audio && audio !== 'best' ? { aac: 'm4a', alac: 'm4a', vorbis: 'ogg' }[audio] ?? audio : null);
 }
 
 /// "Plain ASCII file names" applies to everything YTD adds to a name too.

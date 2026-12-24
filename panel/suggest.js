@@ -6,12 +6,17 @@ const path = require('path');
 // Folder names that hold one kind of media; a YTD folder goes next to them, not inside.
 const MEDIA_DIR = /^(\d+[\s._-]*)?(footage|media|video|videos|clips|rushes|raw|camera|cam|cam[\s_-]?[a-d]|[a-d][\s_-]?cam|audio|music|sound|sfx|graphics|gfx|stock|assets|import|source|sources|צילומים|חומרים|חומר גלם|וידאו|סרטונים|מדיה|אודיו|מוזיקה|גרפיקה)$/i;
 
-/// Folders too general to be "the project folder". `P`: path rules (tests pass Windows's on any computer).
+/// Folders too general to be "the project folder". `P`: whose path rules (tests pass Windows's on any computer).
 function tooGeneral(dir, home, P = path) {
     const same = (a, b) => a.toLowerCase() === b.toLowerCase(), p = P.resolve(dir), root = P.parse(p).root;
-    if (p === root) return same(root, P.parse(home).root);     // a whole drive for the project is fine, but not the system's
     if (same(p, home) || same(p, P.dirname(home))) return true;
-    if (same(P.dirname(p), root) && /^(windows|program files( \(x86\))?|programdata|users|\$recycle\.bin)$/i.test(P.basename(p))) return true;
+    if (P.sep === '/') {
+        if (/^\/Volumes\/[^/]+$/.test(p)) return false;           // a whole drive for the project is fine
+        if (p.split('/').length <= 2) return true;                 // "/", "/Volumes", "/tmp"
+    } else {
+        if (p === root) return same(root, P.parse(home).root);    // a whole drive is fine, but not the system's
+        if (same(P.dirname(p), root) && /^(windows|program files( \(x86\))?|programdata|users|\$recycle\.bin)$/i.test(P.basename(p))) return true;
+    }
     const personal = /^(desktop|documents|downloads|videos|movies|pictures|music|onedrive.*|library|appdata)$/i;
     if (same(P.dirname(p), home) && personal.test(P.basename(p))) return true;
     // OneDrive often holds the Desktop and Documents folders
