@@ -215,19 +215,18 @@ const cases = {
         assert.equal((await a.state()).settings.shortcutOn, false, 'off until it is switched on');
         await a.act('set', 'shortcutOn', true);
         await a.act('set', 'kind', 'audio');
-        const said = () => a.errors.filter((l) => l.startsWith('TELL|')).at(-1) ?? '';
+        const said = async (what) => { for (let i = 0; i < 40 && !what.test(a.errors.filter((l) => l.startsWith('TELL|')).at(-1) ?? ''); i++) await a.sleep(100); assert.match(a.errors.filter((l) => l.startsWith('TELL|')).at(-1) ?? '', what); };
         await a.send({ do: 'clipboard', text: 'nothing here' });
         await a.send({ do: 'shortcut' });
-        assert.match(said(), /No link was copied/);
+        await said(/No link was copied/);
         await a.send({ do: 'clipboard', text: `look: ${site}slow.mp4 and ${site}other.mp4` });
         await a.send({ do: 'shortcut' });
         await a.send({ do: 'shortcut' });
-        assert.match(said(), /Already in the queue/);
+        await said(/Already in the queue/);
         let s = await a.state();
         assert.deepEqual([s.jobs.length, s.url], [1, ''], 'the first link of a text, once, and the window is left alone');
         await a.send({ do: 'leave' });                      // closing leaves it running
-        await a.sleep(500);
-        assert.match(said(), /keeps running/);
+        await said(/keeps running/);
         s = await ended(a);
         done(s, 1);
         await a.send({ do: 'clipboard', text: `${site}movie.mp4\n${site}other.mp4` });
@@ -263,13 +262,14 @@ const cases = {
         assert.ok(text.includes('404') && text.includes('yt-dlp') && !text.includes('SECRET'), text);
         assert.equal(await a.act('report', 'last'), text, 'from Settings: about the last failure');
         await a.act('sendReport', 'מה קרה\n' + text + '\n' + 'a long log line '.repeat(2000));
+        while (!a.errors.some((l) => l.startsWith('URL|'))) await a.sleep(100);
         const url = a.errors.filter((l) => l.startsWith('URL|')).at(-1).slice(4);
         assert.ok(url.startsWith('https://github.com/eliyahillel/YTD-Windows/issues/new?') && url.length <= (process.platform === 'win32' ? 2000 : 7000), `${url.length} ${url.slice(0, 200)}`);
         assert.ok(new URL(url).searchParams.get('body').startsWith('מה קרה\nYTD '));
     },
     async 'searching a long list'(a) {
         await a.send({ do: 'rows', rows: Array.from({ length: 12 }, (_, i) => ({ state: 'done', title: i % 3 ? `Video ${i}` : `ראיון עִם דָּוִד ${i}`, subtitle: 'MP3', detail: 'Done' })) });
-        await a.sleep(300);
+        while (!await a.js(`!!document.querySelector('.search input')`)) await a.sleep(100);
         await a.js(`(() => { const i = document.querySelector('.search input'); i.value = 'דוד ראיון'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
         await a.sleep(200);
         assert.equal(await a.js(`document.querySelectorAll('.job').length`), 4);

@@ -89,7 +89,7 @@ input.short { width: 170px; } .check { display: flex; align-items: center; gap: 
 .pic { position: relative; flex: none; overflow: hidden; border-radius: var(--small); background: var(--w5); display: grid; place-items: center; } .pic.big { width: 176px; height: 99px; } .pic.small { width: 112px; height: 63px; }
 .pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .2s; } .pic img.in { opacity: 1; } .pic .over { position: relative; color: #fff; filter: drop-shadow(0 1px 3px rgb(0 0 0 / .7)); }
 .tags { display: flex; flex-wrap: wrap; gap: 7px; } .tag { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: var(--badge); background: var(--w8); font-size: 13px; font-weight: 500; }
-.row { display: flex; align-items: center; gap: 10px; } .chips { gap: 8px; flex-wrap: wrap; } .note { display: flex; gap: 7px; font-size: 13px; } .note .ico { margin-top: 1px; }
+.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .chips { gap: 8px; flex-wrap: wrap; } .note { display: flex; gap: 7px; font-size: 13px; } .note .ico { margin-top: 1px; }
 .ranges { display: flex; flex-direction: column; gap: 10px; } .time { width: 96px; font-variant-numeric: tabular-nums; }
 
 .pills { position: relative; height: 30px; direction: ltr; } .goo { position: absolute; left: -10px; top: -10px; width: calc(100% + 40px); height: 50px; pointer-events: none; overflow: visible; } .goo g { fill: var(--text); opacity: .09; }
