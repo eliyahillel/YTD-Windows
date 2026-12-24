@@ -54,7 +54,10 @@ test('commands', () => {
     eq(A.parseFFmpegArgs('-q:a 0.5'), { args: ['-q:a', '0.5'], ext: null });
     eq(A.ytdlpExtra({ rate: '5M', mtime: '1' }, '--embed-chapters').args, [A.MTIME_FLAG, '-r', '5M', '--embed-chapters']);
     const s = { ffRecipe: 'small', ffCustom: '', ffExt: '', ffKeep: true, kind: 'video', audioFormat: 'mp3' };
-    assert.ok(A.ffStep(s, 'nvenc').args.includes('h264_nvenc')); assert.ok(A.ffStep(s, 'nvenc').fallback.includes('libx264')); eq(A.ffStep(s, 'cpu').fallback, undefined); eq(A.ffStep({ ...s, kind: 'audio' }), null);
+    const v = { ...s, ffRecipe: 'vertical' };
+    assert.ok(A.ffStep(v, 'nvenc').args.includes('h264_nvenc')); assert.ok(A.ffStep(v, 'nvenc').fallback.includes('libx264')); eq(A.ffStep(v, 'cpu').fallback, undefined); eq(A.ffStep({ ...v, kind: 'audio' }), null);
+    eq(A.ffStep({ ...s, ffSize: '16 MB' }, 'nvenc').sizeMB, 16); eq(A.ffStep({ ...s, ffSize: 'x' }).sizeMB, 25); eq(A.ffStep({ ...s, kind: 'subs' }), null);
+    assert.ok(A.smallArgs(A.sizePlan(25, 60), 'nvenc').join(' ').includes('h264_nvenc -preset p5 -b:v 3038k'));
 });
 
 test('what went wrong', () => {

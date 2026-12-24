@@ -29,9 +29,39 @@ export function pickSubTracks(manual, automatic) {
     }).filter(Boolean);
 }
 
+const langBase = (l) => { const b = String(l ?? '').toLowerCase().split('-')[0]; return b === 'iw' ? 'he' : b; };
+
+/// The languages the video can be heard in, the original first. Empty when there is nothing to choose.
+export function audioLanguages(formats) {
+    const rank = new Map();
+    for (const f of formats) {
+        const l = str(f.language);
+        if (!l || !/^[A-Za-z0-9-]+$/.test(l) || f.acodec === 'none') continue;
+        rank.set(l, Math.max(rank.get(l) ?? -Infinity, num(f.language_preference) ?? -1));
+    }
+    const list = [...rank.keys()].sort((a, b) => rank.get(b) - rank.get(a) || (a < b ? -1 : 1));
+    // (an original in "en-US" is also in some formats as plain "en": the same sound)
+    const others = list.slice(1).filter((l) => l !== list[0].split('-')[0]);
+    return others.length ? [list[0], ...others] : [];
+}
+
+/// The subtitles to choose from when only the text is wanted → [{ code, auto }], the best first: in the video's own
+/// language, then the creator's others (Hebrew and English first), then YouTube's automatic Hebrew and English.
+export function subtitleChoices(manual, automatic, language) {
+    const own = manual.filter((l) => l !== 'live_chat'), orig = automatic.find((l) => l.endsWith('-orig')), spoken = langBase(language ?? orig), list = [];
+    const add = (code, auto) => { if (code && !list.some((x) => x.code === code || (auto && langBase(x.code) === langBase(code)))) list.push({ code, auto }); };
+    if (spoken) {
+        add(own.find((l) => l === language) ?? own.find((l) => langBase(l) === spoken), false);
+        if (!list.length) add(orig ?? automatic.find((l) => langBase(l) === spoken), true);
+    }
+    for (const l of [...pickSubTracks(own, []), ...own]) add(l, false);
+    for (const l of pickSubTracks([], automatic)) add(l, true);
+    return list;
+}
+
 const blank = { uploader: '', duration: null, thumbnail: null, maxHeight: null, heights: [], maxH264: 100_000, codecMax: {}, fps: null,
                 id: null, chapters: [], liveStatus: null, isLive: false, hasAudio: null, videoFormatCount: 0, formatRows: [],
-                clientStep: 0, uploadDate: null, subTracks: null, idIsFileName: false };
+                clientStep: 0, uploadDate: null, subTracks: null, idIsFileName: false, audioLangs: [], subChoices: null };
 
 /// Resolutions are the short side, the way YouTube names them: 1080 = "1080p", also for vertical videos.
 export function videoInfo(json, url) {
@@ -49,6 +79,7 @@ export function videoInfo(json, url) {
         if (fam) codecMax[fam] = Math.max(codecMax[fam] || 0, res);
         if (fam === 'h264') h264 = Math.max(h264, res);
     }
+    const manual = Object.keys(json.subtitles ?? {}), automatic = Object.keys(json.automatic_captions ?? {});
     const heights = [...hs].sort((a, b) => b - a);
     const maxHeight = heights[0] ?? num(json.height);
     return { ...blank, url, title: str(json.title) ?? L('ללא שם', 'Untitled'), uploader: str(json.uploader) ?? str(json.channel) ?? '',
@@ -60,7 +91,8 @@ export function videoInfo(json, url) {
              liveStatus: str(json.live_status), isLive: json.live_status === 'is_live', idIsFileName: json.extractor_key === 'Generic',
              hasAudio: formats.length ? formats.some((f) => (f.acodec ?? 'none') !== 'none') : null,
              videoFormatCount: count, formatRows: formats.map(formatRow).filter(Boolean), uploadDate: str(json.upload_date),
-             subTracks: { all: pickSubTracks(Object.keys(json.subtitles ?? {}), Object.keys(json.automatic_captions ?? {})), own: pickSubTracks(Object.keys(json.subtitles ?? {}), []) } };
+             audioLangs: audioLanguages(formats),
+             subTracks: { all: pickSubTracks(manual, automatic), own: pickSubTracks(manual, []) }, subChoices: subtitleChoices(manual, automatic, str(json.language)) };
 }
 
 /// A video listed inside a playlist: we know its name and link, not yet its formats.
@@ -88,6 +120,11 @@ export function playlistInfo(json) {
     const entries = flat.map(playlistEntry).filter((e) => e && !seen.has(e.url) && seen.add(e.url));
     return entries.length ? { title, entries, folderName: safeName(title, 80, 'Playlist') } : null;
 }
+
+/// A link whose details haven't been read yet.
+export const linkInfo = (url) => ({ ...blank, url, title: url.replace(/^https?:\/\/(www\.)?/, '') });
+/// A file that is already on this computer.
+export const fileInfo = (f) => ({ ...blank, url: f.path, title: f.name.replace(/\.[^.]+$/, ''), duration: f.duration, id: null });
 
 /// A download restored from the saved list.
 export function historyInfo(h) {

@@ -2,7 +2,7 @@
 import { html, act, cx, Field, Icon, IconButton, Link, Segments, Switch, useEffect, useRef, useState } from './kit.js';
 import { L, ltr } from '../core/lang.js';
 import { fileSize } from '../core/text.js';
-import { MTIME_FLAG, advSections, ffRecipes, ffStep, optionFlags, shellJoin, ytdlpCatalog } from '../core/advanced.js';
+import { MTIME_FLAG, advSections, ffRecipes, ffStep, optionFlags, shellJoin, sizeLimit, sizePlan, smallArgs, ytdlpCatalog } from '../core/advanced.js';
 
 let lastTab = 'ytdlp';
 
@@ -66,21 +66,32 @@ function Formats({ rows, value, pick, close }) {
                 <td><b>${r.id}</b></td><td>${r.ext}</td><td>${r.res ?? html`<bdi>${L('אודיו', 'audio')}</bdi>`}</td><td>${r.fps}</td><td>${r.vcodec}</td><td>${r.acodec}</td><td>${r.kbps}</td><td>${r.size != null && html`<bdi>${fileSize(r.size)}</bdi>`}</td><td class="dim">${r.note}</td></tr>`)}</tbody></table></div></div></div>`;
 }
 
+/// "At most … MB", for the "small" recipe.
+export const SizeField = ({ st }) => html`<label class="line"><span>${L('עד', 'Up to')}</span><${Field} dir="ltr" class="mono size" value=${st.settings.ffSize} rev=${st.rev} tidy=${(v) => String(sizeLimit(v))} onText=${(v) => act('set', 'ffSize', v)} onEnter=${() => act('download')} aria-label=${L('הגודל המרבי במגה-בייט', 'The largest size in megabytes')}/><span>${L('מ״ב', 'MB')}</span></label>`;
+
+export function CustomCommand({ st }) {
+    const s = st.settings, set = (k) => (v) => act('set', k, v);
+    return html`<section class="stack"><p class="dim">${L('הפרמטרים שבין הקובץ שירד לקובץ החדש. אפשר גם להדביק פקודה שלמה: הקלט והפלט יוחלפו לבד.', 'The parameters between the downloaded file and the new one. You can also paste a whole command: its input and output are replaced automatically.')}</p>
+        <${Field} area dir="ltr" class="mono" rows="2" value=${s.ffCustom} rev=${st.rev} onText=${set('ffCustom')} placeholder="-vf hflip -c:v libx264 -crf 18 -c:a copy" aria-label=${L('פקודה משלך', 'Your own command')}/>
+        <${History} list=${s.ffHistory} name="ffHistory"/>
+        <div class="line"><span>${L('סוג הקובץ החדש', 'New file type')}</span><${Field} dir="ltr" class="mono short" value=${s.ffExt} rev=${st.rev} onText=${set('ffExt')} placeholder=${L('כמו המקור', 'Same as source')} aria-label=${L('סוג הקובץ החדש', 'New file type')}/><span class="grow"/>
+            <${Link} to="https://ffmpeg.org/ffmpeg.html">${L('התיעוד של ffmpeg', 'ffmpeg documentation')}<//></div></section>`;
+}
+
 function FFmpegPane({ st }) {
-    const s = st.settings, step = ffStep(s, st.hw), set = (k) => (v) => act('set', k, v);
+    const s = st.settings, step = ffStep(s, st.hw);
+    // the "small" recipe depends on the length: its command is shown once a video is there
+    const plan = step?.sizeMB && st.info?.duration ? sizePlan(step.sizeMB, st.info.duration) : null, args = step?.sizeMB ? plan && smallArgs(plan, st.hw) : step?.args;
     const card = (id, title, help) => html`<button type="button" key=${id} class=${cx('recipe', s.ffRecipe === id && 'on')} role="radio" aria-checked=${s.ffRecipe === id} onClick=${() => act('set', 'ffRecipe', id)}><i class="radio"/><div><b>${title}</b><p class="dim">${help}</p></div></button>`;
     return html`<p class="dim">${L('כשההורדה מסתיימת, ffmpeg מעבד את הקובץ ושומר אותו כקובץ חדש לידו.', 'When the download finishes, ffmpeg processes the file and saves the result as a new file next to it.')}</p>
         <div class="recipes" role="radiogroup">${card('', L('בלי עיבוד', 'No processing'), L('הקובץ נשמר כמו שירד.', 'The file is kept as downloaded.'))}
-            ${ffRecipes.filter((r) => r.make(s.kind, s.audioFormat, st.hw)).map((r) => card(r.id, L(...r.t), L(...r.h)))}
+            ${ffRecipes.filter((r) => !r.fileOnly && r.make(s.kind, s.audioFormat, st.hw)).map((r) => [card(r.id, L(...r.t), L(...r.h)), r.id === 'small' && s.ffRecipe === 'small' && html`<div class="inset"><${SizeField} st=${st}/></div>`])}
             ${card('custom', L('פקודה משלך', 'Your own command'), L('כל מה ש-ffmpeg יודע לעשות: פילטרים, קודקים, חיתוך, מיפוי ערוצים.', 'Anything ffmpeg can do: filters, codecs, trimming, stream mapping.'))}</div>
-        ${s.ffRecipe === 'custom' && html`<section><p class="dim">${L('הפרמטרים שבין הקובץ שירד לקובץ החדש. אפשר גם להדביק פקודה שלמה: הקלט והפלט יוחלפו לבד.', 'The parameters between the downloaded file and the new one. You can also paste a whole command: its input and output are replaced automatically.')}</p>
-            <${Field} area dir="ltr" class="mono" rows="2" value=${s.ffCustom} rev=${st.rev} onText=${set('ffCustom')} placeholder="-vf hflip -c:v libx264 -crf 18 -c:a copy" aria-label=${L('פקודה משלך', 'Your own command')}/>
-            <${History} list=${s.ffHistory} name="ffHistory"/>
-            <div class="line"><span>${L('סוג הקובץ החדש', 'New file type')}</span><${Field} dir="ltr" class="mono short" value=${s.ffExt} rev=${st.rev} onText=${set('ffExt')} placeholder=${L('כמו המקור', 'Same as source')} aria-label=${L('סוג הקובץ החדש', 'New file type')}/><span class="grow"/>
-                <${Link} to="https://ffmpeg.org/ffmpeg.html">${L('התיעוד של ffmpeg', 'ffmpeg documentation')}<//></div></section>`}
+        ${s.ffRecipe === 'custom' && html`<${CustomCommand} st=${st}/>`}
         ${s.ffRecipe !== '' && html`<label class="check"><input type="checkbox" checked=${s.ffKeep} onChange=${(e) => act('set', 'ffKeep', e.target.checked)}/>${L('שמור גם את הקובץ המקורי', 'Also keep the original file')}</label>
-            ${step ? html`<section><h3>${L('הפקודה שתרוץ', 'The command that will run')}</h3><${Code}>ffmpeg -i "video.mp4" ${shellJoin(step.args)} "video [${step.tag}].${step.ext || 'mp4'}"<//></section>`
-                   : s.ffRecipe === 'custom' && html`<p class="dim">${L('כתוב פרמטרים כדי להפעיל.', 'Type some parameters to turn this on.')}</p>`}`}`;
+            ${args?.length ? html`<section><h3>${L('הפקודה שתרוץ', 'The command that will run')}</h3><${Code}>ffmpeg -i "video.mp4" ${shellJoin(args)} "video [${step.tag}].${step.ext || 'mp4'}"<//></section>`
+                   : s.ffRecipe === 'custom' ? html`<p class="dim">${L('כתוב פרמטרים כדי להפעיל.', 'Type some parameters to turn this on.')}</p>`
+                   : step?.sizeMB && st.info?.duration > 0 && html`<p class="note orange"><${Icon} n="triangle-alert"/>${L('הסרטון ארוך מדי בשביל הגודל הזה.', 'The video is too long for this size.')}</p>`}`}`;
 }
 
 /// Recent and pinned commands under a command field: click to use, pin to keep on top, ✕ to forget.

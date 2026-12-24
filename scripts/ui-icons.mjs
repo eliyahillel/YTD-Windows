@@ -5,7 +5,7 @@ const root = path.resolve(import.meta.dirname, '..');
 const names = `link x arrow-down hourglass film music captions image file-text scissors sliders-horizontal triangle-alert sparkles
  circle-check circle-arrow-down circle-x circle-alert circle-help circle-stop circle-play circle-minus clock tv gauge list radio list-video history plus
  chevrons-up-down chevron-down arrow-down-to-line list-music clipboard clipboard-copy lock-open folder folder-open rotate-cw settings badge-check wifi-off pin
- columns-2 tag list-ordered shield-check package log-in monitor external-link check`.split(/\s+/);
+ columns-2 tag list-ordered shield-check package log-in monitor external-link check languages list-checks search message-square-warning file-video file-audio flask-conical circle keyboard list-plus clapperboard file-archive send smartphone audio-lines volume-x images square-terminal`.split(/\s+/);
 const out = Object.fromEntries(names.map((n) => {
     const svg = readFileSync(path.join(root, 'node_modules/lucide-static/icons', n + '.svg'), 'utf8');
     const parts = /<svg[^>]*>([\s\S]*)<\/svg>/.exec(svg)[1].match(/<[^>]+>/g);

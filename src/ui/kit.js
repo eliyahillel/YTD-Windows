@@ -81,9 +81,13 @@ export function Menu({ label, icon, items, cls = 'btn' }) {
         ${open && html`<div class="menu" role="menu">${items.map((i) => (i ? html`<button type="button" role="menuitem" onClick=${() => { setOpen(false); i.on(); }}>${i.t}</button>` : html`<hr/>`))}</div>`}</div>`;
 }
 
+/// A pill with a list behind it, like the quality pills: an icon, and what is chosen when it isn't the usual (`text`).
+export const PillSelect = ({ icon, text, value, options, onPick, title }) => html`<div class="pill alone" title=${title}><span class="measure"><${Icon} n=${icon} size=${15}/>${text && html`<span dir="auto">${text}</span>`}<${Icon} n="chevrons-up-down" size=${12} cls="dim"/></span>
+    <select value=${value} aria-label=${title} onChange=${(e) => onPick(e.target.value)}>${options.map(([v, t]) => html`<option key=${v} value=${v}>${t}</option>`)}</select></div>`;
+
 /// A picture from the site; a plain tile until it loads, or if it can't.
 export function Picture({ src, cls, children }) {
     const [loaded, setLoaded] = useState(null);
-    return html`<div class=${cx('pic', cls)}>${src && html`<img src=${src} alt="" class=${loaded === src ? 'in' : ''} onLoad=${() => setLoaded(src)} referrerpolicy="no-referrer"/>`}${children}</div>`;
+    return html`<div class=${cx('pic', cls)}>${src && html`<img src=${src} alt="" loading="lazy" class=${loaded === src ? 'in' : ''} onLoad=${() => setLoaded(src)} referrerpolicy="no-referrer"/>`}${children}</div>`;
 }
 export const Link = ({ to, children }) => html`<a href="#" onClick=${(e) => { e.preventDefault(); window.ytd.openURL(to); }}>${children}<${Icon} n="external-link" size=${12}/></a>`;

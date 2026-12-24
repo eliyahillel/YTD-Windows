@@ -1,6 +1,7 @@
 // The Settings window, and the "What's new" list it shares with the main window's banner.
-import { html, act, Icon, Segments, Spinner, Switch, useState } from './kit.js';
+import { html, act, cx, Icon, Segments, Spinner, Switch, useEffect, useState } from './kit.js';
 import { L, ltr } from '../core/lang.js';
+import { ReportPanel } from './panels.js';
 
 /// The versions' notes: an icon and one line per change; a small version heading when there are several.
 export const NotesList = ({ versions, headings }) => html`<div class="notes">${versions.map((v) => html`<div key=${v.version}>
@@ -13,16 +14,19 @@ const Pick = ({ value, options, onPick, disabled, label }) => html`<select class
 const Note = ({ icon, color, children }) => html`<span class=${`note ${color}`}><${Icon} n=${icon}/><span>${children}</span></span>`;
 
 export function SettingsView({ st }) {
-    const s = st.settings, set = (k) => (v) => act('set', k, v), [notes, setNotes] = useState(false);
+    const s = st.settings, set = (k) => (v) => act('set', k, v), [notes, setNotes] = useState(false), [report, setReport] = useState(false);
     const b = s.cookiesBrowser, own = ['chrome', 'edge', 'brave'].includes(b), bName = st.browsers.find((x) => x.id === b)?.name ?? b;
     const p = st.plugin, u = st.updates, checking = u.ytState === 'checking' || u.ytState === 'updating' || u.appState === 'checking' || u.appState === 'installing';
-    return html`<main class="settings">
+    return html`<main class="settings" inert=${report}>
         <${Group} title=${L('שפה', 'Language')}><${Line} label=${L('שפת הממשק', 'Interface language')}><${Pick} value=${s.language} label=${L('שפת הממשק', 'Interface language')} onPick=${set('language')} options=${[['system', L('לפי המערכת', 'System')], ['he', 'עברית'], ['en', 'English']]}/><//><//>
         <${Group} title=${L('מראה', 'Appearance')}><${Line} label=${L('ערכת צבעים', 'Color theme')}><${Segments} value=${s.appearance} onChange=${set('appearance')} options=${[{ v: 'system', t: L('לפי המערכת', 'System') }, { v: 'light', t: L('בהיר', 'Light') }, { v: 'dark', t: L('כהה', 'Dark') }]}/><//><//>
         <${Group} title=${L('צליל', 'Sound')}><${Line} label=${L('צליל בסוף הורדה', 'Play a sound when a download ends')}><${Switch} on=${s.soundOn} onChange=${set('soundOn')} label=${L('צליל בסוף הורדה', 'Play a sound when a download ends')}/><//>
             <${Line} label=${L('צליל', 'Sound')}><${Pick} value=${s.soundName} label=${L('צליל', 'Sound')} disabled=${!s.soundOn} onPick=${set('soundName')} options=${st.sounds.map((n) => [n, n])}/><//><//>
         <${Group} title=${L('שמירה', 'Saving')}><${Line} label=${L('תיקיית הורדות', 'Downloads folder')}><bdi class="path one" dir="ltr" title=${s.outputDir}>${st.outputDir}</bdi><button type="button" class="btn" onClick=${() => act('chooseFolder')}>${L('שנה…', 'Change…')}</button><//>
             <${Line} label=${L('הטמע פרטים ותמונת עטיפה בתוך הקובץ', 'Embed details and cover art in the file')}><${Switch} on=${s.embedMeta} onChange=${set('embedMeta')} label=${L('הטמע פרטים ותמונת עטיפה בתוך הקובץ', 'Embed details and cover art in the file')}/><//><//>
+        <${Group} title=${L('הורדה מכל תוכנה', 'Download from any program')} foot=${L('מעתיקים קישור בדפדפן ולוחצים על הקיצור: ההורדה מתחילה ברקע, עם הבחירות האחרונות. כשזה פועל, סגירת החלון משאירה את YTD ליד השעון.', 'Copy a link in the browser and press the shortcut: the download starts in the background, with your last choices. While this is on, closing the window leaves YTD next to the clock.')}>
+            <${Line} label=${L('קיצור מקלדת להורדת הקישור שהועתק', 'Keyboard shortcut that downloads the copied link')}><${Switch} on=${s.shortcutOn} onChange=${set('shortcutOn')} label=${L('קיצור מקלדת להורדת הקישור שהועתק', 'Keyboard shortcut that downloads the copied link')}/><//>
+            ${s.shortcutOn && html`<${Line} label=${st.shortcutTaken ? html`<${Note} icon="triangle-alert" color="orange">${L('תוכנה אחרת כבר משתמשת בקיצור הזה', 'Another program already uses this shortcut')}<//>` : L('הקיצור', 'Shortcut')}><${Shortcut} value=${s.shortcut} onPick=${set('shortcut')}/><//>`}<//>
         <${Group} title=${L('סרטונים שדורשים התחברות', 'Videos that require sign-in')} foot=${L(
             'נחוץ רק לסרטונים עם הגבלת גיל, לחברי ערוץ או כשיוטיוב שואל "האם אתה רובוט". ב-Chrome, ב-Edge וב-Brave מתחברים פעם אחת בחלון נפרד ש-YTD פותח, כי Windows לא נותן לתוכנות אחרות לקרוא את החשבון מהדפדפן הרגיל. מ-Firefox קורא YTD את החשבון ישר מהפרופיל. בשני המקרים הוא לוקח רק את העוגיות של יוטיוב והתחברות גוגל (לא Gmail או Drive), לקובץ זמני שנמחק בסוף כל הורדה. מומלץ להתחבר עם חשבון גוגל משני: כך החשבון הראשי לא בסיכון.',
             "Only needed for age-restricted or members-only videos, or when YouTube asks whether you are a robot. With Chrome, Edge and Brave you sign in once, in a separate window YTD opens, because Windows doesn't let other programs read the account from your everyday browser. From Firefox, YTD reads the account straight from the profile. Either way it takes only YouTube and Google sign-in cookies (never Gmail or Drive), into a temporary file deleted after every download. A secondary Google account is best: your main account stays out of it.")}>
@@ -45,7 +49,30 @@ export function SettingsView({ st }) {
             <div class="set"><b class="name">yt-dlp</b><span class="label"><${YtStatus} u=${u}/></span>${['checking', 'updating'].includes(u.ytState) && html`<${Spinner}/>`}
                 ${u.ytState === 'available' && html`<button type="button" class="btn primary" onClick=${() => act('installYtdlp')}>${L(`עדכן ל-${u.ytLatest}`, `Update to ${u.ytLatest}`)}</button>`}
                 ${u.ytState === 'installFailed' && html`<button type="button" class="btn" onClick=${() => act('installYtdlp')}>${L('נסה שוב', 'Try again')}</button>`}</div>
-            <div class="set"><span class="label"/><button type="button" class="btn" disabled=${checking} onClick=${() => act('checkUpdates')}>${L('בדוק עדכונים', 'Check for updates')}</button></div><//></main>`;
+            <div class="set"><span class="label"/><button type="button" class="btn" disabled=${checking} onClick=${() => act('checkUpdates')}>${L('בדוק עדכונים', 'Check for updates')}</button></div><//>
+        <${Group} title=${L('עזרה', 'Help')}><${Line} label=${L('משהו לא עובד?', "Something isn't working?")}><button type="button" class="btn" onClick=${() => setReport(true)}>${L('דיווח על תקלה…', 'Report a problem…')}</button><//><//></main>
+        ${report && html`<${ReportPanel} id="last" close=${() => setReport(false)}/>`}`;
+}
+
+/// A button that shows the shortcut; after a click, the next keys pressed become the new one.
+function Shortcut({ value, onPick }) {
+    const [on, setOn] = useState(false);
+    useEffect(() => {
+        if (!on) return;
+        const press = (e) => {
+            e.preventDefault();
+            if (e.key === 'Escape') return setOn(false);
+            const key = /^(?:Key([A-Z])|Digit(\d)|(F\d{1,2}))$/.exec(e.code), mods = [e.ctrlKey && 'Control', e.metaKey && 'Super', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean);
+            // with one modifier it would take over a key other programs need (Ctrl+C)
+            if (!key || (!key[3] && (mods.length < 2 || !(e.ctrlKey || e.altKey || e.metaKey)))) return;
+            onPick([...mods, key[1] ?? key[2] ?? key[3]].join('+'));
+            setOn(false);
+        }, away = () => setOn(false);
+        window.addEventListener('keydown', press, true);
+        window.addEventListener('blur', away);
+        return () => { window.removeEventListener('keydown', press, true); window.removeEventListener('blur', away); };
+    }, [on]);
+    return html`<button type="button" class=${cx('btn', on && 'listening')} title=${L('לחץ כדי לשנות', 'Click to change')} onClick=${() => setOn(!on)}><${Icon} n="keyboard"/>${on ? L('לחץ על הצירוף החדש…', 'Press the new keys…') : html`<bdi dir="ltr">${value.replace('Control', 'Ctrl').replace('Super', 'Win').replaceAll('+', ' + ')}</bdi>`}</button>`;
 }
 
 const offline = () => html`<${Note} icon="wifi-off" color="orange">${L('הבדיקה נכשלה. יש חיבור לאינטרנט?', "Couldn't check. Are you online?")}<//>`;

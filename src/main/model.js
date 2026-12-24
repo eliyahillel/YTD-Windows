@@ -1,14 +1,15 @@
 // The app's state and everything the windows can ask for. The windows only draw `view()` and call `actions`.
 // `host` is what the outside world offers (dialogs, clipboard, shell, network); tests pass a stand-in.
-import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { L, Lang, resolveLang } from '../core/lang.js';
-import { asciiName, fieldTime, formatTime, isListLink, isYouTube, looksLikeURL, normalizeLink, parseRange, parseTime } from '../core/text.js';
+import { asciiName, fieldTime, formatTime, isListLink, isYouTube, linksIn, looksLikeURL, parseRange, parseTime, videoKey } from '../core/text.js';
 import { ffRecipes, ffStep, isYtdlpName, parseFFmpegArgs, parseYtdlpArgs, shellJoin, shellSplit, splitCommand, ytdlpExtra } from '../core/advanced.js';
 import { classify, friendlyError } from '../core/errors.js';
-import { newOptions, plainNames } from '../core/options.js';
-import { channelTab, looksDegraded, playlistInfo, sameVideoLink, videoInfo } from '../core/info.js';
+import { networkArgs, newOptions, plainNames } from '../core/options.js';
+import { channelTab, fileInfo, linkInfo, looksDegraded, playlistInfo, sameVideoLink, videoInfo } from '../core/info.js';
+import { encoded, fitReport, redact } from '../core/report.js';
 import { dataDir, env, isTest, isWin, shortHome } from './env.js';
 import { Tools } from './tools.js';
 import { killChildren, killTree, runProcess, running } from './run.js';
@@ -16,7 +17,7 @@ import { browserName, dropCookieFile, firefoxCookies, firefoxProfiles, installed
 import * as signin from './signin.js';
 import { detectEncoder } from './encoders.js';
 import { Job, newRemedies } from './job.js';
-import { runJob, stopFully } from './engine.js';
+import { fail, probeMedia, runJob, stopFully } from './engine.js';
 import { APP_REPO, Updates } from './updates.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -24,14 +25,15 @@ export const defaultFolder = path.join(os.homedir(), 'Downloads', 'YTD');
 
 const DEFAULTS = {
     outputDir: defaultFolder, language: 'system', appearance: 'system', soundOn: true, soundName: '',
-    kind: 'video', maxHeight: 1080, codec: 'h264', audioFormat: 'mp3', wantSubs: false, wantThumb: false, wantInfo: false,
+    kind: 'video', maxHeight: 1080, codec: 'h264', audioFormat: 'mp3', textFormat: 'srt', wantSubs: false, wantThumb: false, wantInfo: false,
     embedMeta: true, autoUpdate: true, cookiesBrowser: '', firefoxProfile: '', signedIn: {},
-    advValues: {}, advText: '', ffRecipe: '', ffCustom: '', ffExt: '', ffKeep: true, ytdlpHistory: [], ffHistory: [],
+    advValues: {}, advText: '', ffRecipe: '', ffCustom: '', ffExt: '', ffKeep: true, ffSize: '25', fileRecipe: 'mp4', ytdlpHistory: [], ffHistory: [],
+    shortcutOn: false, shortcut: 'Control+Alt+Y', backgroundNoticeShown: false,
     folderNoticeShown: false, lastUpdate: null, whatsNewSeen: null, whatsNewPreviewed: null, updating: null, windowBounds: null,
 };
 /// What the windows may set directly.
-const settable = ['language', 'appearance', 'soundOn', 'soundName', 'kind', 'maxHeight', 'codec', 'audioFormat', 'wantSubs', 'wantThumb', 'wantInfo',
-                  'embedMeta', 'autoUpdate', 'ffRecipe', 'ffCustom', 'ffExt', 'ffKeep', 'firefoxProfile'];
+const settable = ['language', 'appearance', 'soundOn', 'soundName', 'kind', 'maxHeight', 'codec', 'audioFormat', 'textFormat', 'wantSubs', 'wantThumb', 'wantInfo',
+                  'embedMeta', 'autoUpdate', 'ffRecipe', 'ffCustom', 'ffExt', 'ffKeep', 'ffSize', 'fileRecipe', 'shortcutOn', 'shortcut', 'firefoxProfile'];
 
 export function writeJSON(file, obj) {
     mkdirSync(path.dirname(file), { recursive: true });
@@ -62,6 +64,11 @@ export class Model {
     pendingDownload = false;
     playlist = null;
     wholePlaylist = false;
+    skipped = new Set();                 // the playlist's videos that aren't wanted, by link
+    audioLang = null;                    // the language to hear the video in; null = the original
+    subLang = null;                      // the subtitles to take when only the text is wanted; null = the best (subChoices[0])
+    files = [];                          // files on this computer to work on, instead of a link: { path, name, hasVideo, duration, size }
+    shortcutTaken = false;               // another program has the global shortcut
     useRanges = false;
     ranges = [{ id: 1, start: '', end: '' }];
     jobs = [];
@@ -86,6 +93,7 @@ export class Model {
     #forcedUpdate = false;
     #folderNoticeDone = false;
     #answer = null;
+    #reading = false;
 
     constructor(host, { appVersion, onChange }) {
         this.host = host;
@@ -112,6 +120,7 @@ export class Model {
         this.checkClipboard();
         this.updates.offerNotes();
         this.updates.launch();
+        this.applyShortcut();
         setTimeout(() => detectEncoder().then((hw) => { this.hw = hw; this.changed(); }), 1500);
         this.changed();
     }
@@ -124,7 +133,10 @@ export class Model {
 
     // ---------- the link field ----------
 
-    get link() { return normalizeLink(this.url); }
+    get links() { return linksIn(this.url); }
+    get link() { return this.links[0] ?? null; }
+    /// Several links were pasted: they download one after the other, and the details of each are read by then.
+    get several() { return this.links.length > 1; }
 
     setUrl(text, fromWindow = false) {
         const before = this.url.trim();
@@ -138,6 +150,8 @@ export class Model {
             this.save('advText', c.params);
             return this.setUrl(c.link ?? '');
         }
+        if (/[\r\n]/.test(text)) { this.url = text.trim().replace(/\s*[\r\n]+\s*/g, ' '); this.rev++; }       // the field has one line
+        if (text.trim()) this.files = [];
         this.#scheduleFetch();
     }
 
@@ -145,7 +159,7 @@ export class Model {
         const t = (await this.host.readClipboard().catch(() => '')).trim();
         if (!t || t === this.#lastClip) return;
         this.#lastClip = t;
-        if (looksLikeURL(t) && !this.url.trim()) this.setUrl(t);
+        if (t.split(/\s+/).every(looksLikeURL) && !this.url.trim() && !this.files.length) this.setUrl(t);
     }
     /// Text YTD itself puts on the clipboard is not offered back as a link.
     copy(text) { this.#lastClip = text.trim(); return this.host.writeClipboard(text); }
@@ -153,8 +167,8 @@ export class Model {
     #scheduleFetch() {
         const id = ++this.#fetchId;
         for (const p of this.#fetchProcs) killTree(p);
-        Object.assign(this, { info: null, fetchError: null, fetchCanRetry: false, fetchNeedsLogin: false, pendingDownload: false, playlist: null, wholePlaylist: false });
-        const u = this.link;
+        Object.assign(this, { info: null, fetchError: null, fetchCanRetry: false, fetchNeedsLogin: false, pendingDownload: false, playlist: null, wholePlaylist: false, skipped: new Set(), audioLang: null, subLang: null });
+        const u = this.several ? null : this.link;
         this.fetching = !!u;                       // not a link (yet): say so only if Download is pressed
         this.changed();
         if (u) sleep(400).then(() => id === this.#fetchId && this.#fetchInfo(u, id, 1, true));
@@ -245,6 +259,40 @@ export class Model {
         if (!stale()) this.#scheduleFetch();
     }
 
+    /// A link's details, for a download that doesn't go through the link field → { info }, { playlist } or { problem, failure }.
+    /// `waiting`: called while there is no internet (says whether to go on waiting); without it, being offline is a failure.
+    async readLink(u, waiting = null) {
+        let useCookies = true, updated = false, res, f;
+        for (let attempt = 1; ; attempt++) {
+            res = await this.fetchJSON(u, { useCookies });
+            const tab = res.obj && channelTab(res.obj);
+            if (tab) res = await this.fetchJSON(tab, { useCookies });
+            if (res.obj) break;
+            f = res.timedOut ? 'network' : classify(res.err, null);
+            if (f === 'cookies' && useCookies) { useCookies = false; continue; }               // a public video doesn't need the account
+            if (f === 'offline' || f === 'network') {
+                if (waiting && !this.host.isOnline()) {
+                    while (!this.host.isOnline()) { if (!waiting()) return { problem: '', failure: f }; await sleep(2000); }
+                    continue;
+                }
+                if (attempt < 3 && !res.timedOut) { await sleep(attempt * 2000); continue; }
+            }
+            if (['botCheck', 'extraction', 'rateLimited'].includes(f) && !updated) { updated = true; await this.updates.throttledUpdate(); continue; }
+            return { problem: res.timedOut ? L('האתר לא ענה. בדוק את החיבור ונסה שוב.', "The site didn't answer. Check the connection and try again.") : friendlyError(res.err, f), failure: f };
+        }
+        if (res.obj._type === 'playlist') {
+            const playlist = playlistInfo(res.obj);
+            return playlist ? { playlist } : { problem: L('הפלייליסט ריק או לא זמין.', 'The playlist is empty or unavailable.'), failure: 'unavailable' };
+        }
+        let info = videoInfo(res.obj, u);
+        if (isYouTube(u) && looksDegraded(info)) {
+            const alt = await this.fetchJSON(u, { useCookies, clientStep: 1 }), v2 = alt.obj && videoInfo(alt.obj, u);
+            if (v2 && (v2.maxHeight ?? 0) > (info.maxHeight ?? 0)) info = { ...v2, clientStep: 1 };
+        }
+        if (info.liveStatus === 'is_upcoming') return { info, problem: L('השידור הזה עוד לא התחיל. נסה שוב כשהוא יעלה לאוויר.', "This stream hasn't started yet. Try again once it's live."), failure: 'unavailable' };
+        return { info };
+    }
+
     /// The link is a single video that sits inside a playlist → fetch the playlist too, so we can ask.
     async #loadPlaylistIfLinked(u, id) {
         const list = /[?&]list=([A-Za-z0-9_-]+)/.exec(u)?.[1];
@@ -313,11 +361,19 @@ export class Model {
     // ---------- downloads ----------
 
     currentOptions() {
-        const s = this.s, extra = ytdlpExtra(s.advValues, s.advText).args;
-        return newOptions({ kind: s.kind, maxHeight: s.maxHeight, codec: s.codec, audioFormat: s.audioFormat, subs: s.wantSubs, thumb: s.wantThumb, infoFile: s.wantInfo,
-                            maxH264: this.info?.maxH264 ?? 1080, videoMax: this.info?.maxHeight ?? null, subTracks: this.info?.subTracks?.all ?? null, embed: s.embedMeta,
+        const s = this.s, i = this.info, text = s.kind === 'subs', all = ytdlpExtra(s.advValues, s.advText).args, extra = text ? networkArgs(all) : all;
+        const track = this.subLang ?? i?.subChoices?.[0]?.code;
+        return newOptions({ kind: s.kind, maxHeight: s.maxHeight, codec: s.codec, audioFormat: s.audioFormat, textFormat: s.textFormat, audioLang: text ? null : this.audioLang,
+                            subs: s.wantSubs && !text, thumb: s.wantThumb && !text, infoFile: s.wantInfo && !text,
+                            maxH264: i?.maxH264 ?? 1080, videoMax: i?.maxHeight ?? null, subTracks: text ? (i ? (track ? [track] : []) : null) : i?.subTracks?.all ?? null, embed: s.embedMeta,
                             extra: extra.length ? extra : null, ffmpeg: ffStep(s, this.hw) });
     }
+    /// The same choices for a video whose details aren't known yet (they describe the one in the link field).
+    #optionsForOthers() { return { ...this.currentOptions(), maxH264: 1080, videoMax: null, subTracks: null, audioLang: null }; }
+    /// Only the text is wanted, and this video has none.
+    get noText() { return this.s.kind === 'subs' && !!this.info && !this.downloadsPlaylist && (this.info.isLive || !this.info.subChoices?.length); }
+    /// The playlist's videos that are wanted, each with its number in the list.
+    get chosen() { return (this.playlist?.entries ?? []).map((e, i) => ({ e, index: i + 1 })).filter(({ e }) => !this.skipped.has(e.url)); }
     /// The user chose (or the link only allows) downloading the whole playlist.
     get downloadsPlaylist() { return !!this.playlist && (this.wholePlaylist || !this.info) && !this.fetching; }
     rangeProblem(r) {
@@ -326,14 +382,17 @@ export class Model {
         return d != null && p[0] >= d - 0.5 ? L(`ההתחלה אחרי סוף הסרטון (${formatTime(d)})`, `Starts after the video ends (${formatTime(d)})`) : null;
     }
     get canDownload() {
-        const rangesOK = !this.useRanges || this.info?.isLive || this.downloadsPlaylist || this.ranges.every((r) => !this.rangeProblem(r));
+        if (this.files.length) return !this.missing.length && !!this.fileRecipe && !(this.fileRecipe === 'custom' && !this.#fileStep(this.files[0]));
+        if (this.noText || (this.downloadsPlaylist && !this.chosen.length)) return false;
+        const rangesOK = !this.useRanges || this.info?.isLive || this.downloadsPlaylist || this.several || this.ranges.every((r) => !this.rangeProblem(r));
         return !this.missing.length && rangesOK && !this.fetchError
-            && (!!this.info || this.fetching || this.downloadsPlaylist || (!this.link && !!this.url.trim()));
+            && (!!this.info || this.fetching || this.several || this.downloadsPlaylist || (!this.link && !!this.url.trim()));
     }
     get hasActive() { return this.jobs.some((j) => j.pending); }
 
     /// Enter works as soon as there's a link: if the details are still loading, the download starts when they arrive.
     async startDownload() {
+        if (this.files.length) return this.#processFiles();
         if (!this.link) {
             if (this.url.trim()) { this.fetchError = L('זה לא נראה כמו קישור', "That doesn't look like a link"); this.changed(); }
             return;
@@ -345,16 +404,13 @@ export class Model {
             if (!this.canDownload) return;
         }
         this.#rememberCommands();
-        if (this.downloadsPlaylist) {
+        if (this.several || this.downloadsPlaylist) {
             this.pendingDownload = false;
-            const pl = this.playlist, n = pl.entries.length;
+            const pl = this.playlist, links = this.links, chosen = this.chosen, n = this.several ? links.length : chosen.length, before = this.url;
             if (n > 50 && await this.ask({ title: L(`להוריד ${n} סרטונים?`, `Download ${n} videos?`), text: L('זו רשימה גדולה. ההורדה תיקח זמן ומקום בדיסק.', 'This is a large list. It will take time and disk space.'),
                                            buttons: [L('הורד הכול', 'Download all'), L('ביטול', 'Cancel')] }) !== 0) return;
-            if (this.playlist !== pl) return;
-            // the list's videos each have their own qualities, not those of the video the link pointed at
-            const width = Math.max(2, String(n).length), options = { ...this.currentOptions(), maxH264: 1080, videoMax: null, subTracks: null };
-            const folder = plainNames(options) ? asciiName(pl.title) || 'Playlist' : pl.folderName;
-            this.enqueue(pl.entries.map((e, i) => Object.assign(new Job(e, structuredClone(options)), { folder, index: i + 1, indexWidth: width })));
+            if (this.url !== before) return;
+            if (links.length > 1) this.addLinks(links); else this.enqueue(this.#playlistJobs(pl, chosen, this.#optionsForOthers()));
             return this.#clearInput();
         }
         if (!this.info) { this.pendingDownload = true; return this.changed(); }
@@ -375,6 +431,109 @@ export class Model {
         this.enqueue(batch);
         this.#clearInput();
     }
+    /// A download for each of a playlist's videos, in a folder of its own, numbered as in the list.
+    #playlistJobs(pl, chosen, options) {
+        const folder = plainNames(options) ? asciiName(pl.title) || 'Playlist' : pl.folderName, indexWidth = Math.max(2, String(pl.entries.length).length);
+        return chosen.map(({ e, index }) => Object.assign(new Job(e, structuredClone(options)), { folder, index, indexWidth }));
+    }
+
+    /// Downloads for links whose details haven't been read: that happens while they wait in the queue.
+    addLinks(links) {
+        const options = this.#optionsForOthers();
+        this.enqueue(links.map((l) => Object.assign(new Job(linkInfo(l), structuredClone(options)), { unread: true, oneOfSeveral: links.length > 1 })));
+    }
+    async #readWaiting() {
+        if (this.#reading) return;
+        this.#reading = true;
+        try {
+            for (let j; (j = this.jobs.filter((x) => x.unread && x.state === 'queued').sort((a, b) => a.order - b.order)[0]);) await this.#read(j);
+        } finally { this.#reading = false; }
+    }
+    async #read(job) {
+        const wanted = () => job.state === 'queued' && this.jobs.includes(job);
+        job.detail = L('קורא את פרטי הסרטון…', "Reading the video's details…");
+        this.changed();
+        let r;
+        try {
+            r = await this.readLink(job.info.url, () => {
+                job.detail = L('אין חיבור לאינטרנט. ההורדה תמשיך לבד כשהחיבור יחזור.', "No internet connection. The download continues by itself once it's back.");
+                this.changed();
+                return wanted();
+            });
+        } catch (e) { job.note(`internal error: ${e.stack}`); r = { problem: L('תקלה פנימית ב-YTD. העתק את היומן ושלח למפתח.', 'An internal YTD error. Copy the log and send it to the developer.') }; }
+        if (!wanted()) return;
+        if (r.info) job.info = r.info;
+        if (r.problem != null) {
+            job.needsCookies = ['auth', 'botCheck'].includes(r.failure) && !this.s.cookiesBrowser;
+            return fail(this, job, r.problem, ['botCheck', 'extraction', 'rateLimited'].includes(r.failure));       // (still unread: trying again reads it again)
+        }
+        job.unread = false;
+        if (r.playlist) this.#spread(job, r.playlist);
+        else {
+            job.learn();
+            job.detail = L('ממתין בתור', 'Waiting in queue');
+        }
+        this.saveHistory();
+        this.pump();
+    }
+    /// One of the links turned out to be a playlist: its videos take its place in the queue.
+    #spread(job, pl) {
+        const n = pl.entries.length;
+        if (n > 50) {
+            job.unread = true;
+            return fail(this, job, L(`זה פלייליסט של ${n} סרטונים. כדי להוריד אותו, הדבק את הקישור שלו לבד.`, `This is a playlist of ${n} videos. To download it, paste its link on its own.`));
+        }
+        const batch = this.#playlistJobs(pl, pl.entries.map((e, i) => ({ e, index: i + 1 })), job.opts);
+        for (const j of this.jobs) if (j.order > job.order) j.order += n;
+        this.#order += n;
+        batch.forEach((j, i) => { j.order = job.order + i; });
+        this.jobs.splice(this.jobs.indexOf(job), 1, ...batch);
+    }
+
+    /// The global shortcut: downloads the copied link with the last choices, without opening the window.
+    async downloadCopied() {
+        const text = (await this.host.readClipboard().catch(() => '')).trim(), found = linksIn(text);
+        // a copied article may be full of links: then only the first one was meant
+        const links = text.split(/[\s,;|]+/).every((w) => !w || linksIn(w).length) ? found : found.slice(0, 1);
+        this.#lastClip = text;                               // not offered again in the link field
+        if (!links.length) return this.host.tell(L('לא הועתק קישור', 'No link was copied'), L('מעתיקים את הקישור של הסרטון ולוחצים שוב על הקיצור.', "Copy the video's link, then press the shortcut again."));
+        const waiting = new Set(this.jobs.filter((j) => j.pending).map((j) => videoKey(j.info.url))), fresh = links.filter((l) => !waiting.has(videoKey(l)));
+        if (fresh.length) this.addLinks(fresh);
+        this.host.tell(fresh.length ? L('ההורדה התחילה', 'Download started') : L('הסרטון כבר בתור', 'Already in the queue'), links.length > 1 ? L(`${links.length} סרטונים`, `${links.length} videos`) : links[0].replace(/^https?:\/\/(www\.)?/, ''));
+    }
+    applyShortcut() { this.shortcutTaken = !this.host.setShortcut(this.s.shortcutOn ? this.s.shortcut : null, () => this.downloadCopied()); this.changed(); }
+
+    // ---------- files that are already on this computer ----------
+
+    async addFiles(paths) {
+        const files = [];
+        for (const p of paths) {
+            const i = await probeMedia(p).catch(() => null);
+            // (a picture also counts as a "video" of one frame)
+            if (i && (i.hasAudio || (i.hasVideo && i.duration > 0.1))) files.push({ path: p, name: path.basename(p), hasVideo: i.hasVideo, duration: i.duration, size: statSync(p).size });
+        }
+        this.setUrl('');
+        this.fetchError = files.length ? null : L('זה לא קובץ וידאו או אודיו', "That isn't a video or audio file");
+        this.files = files;
+        this.changed();
+    }
+    /// What can be done with all of these files.
+    get fileRecipes() { return [...ffRecipes.filter((r) => this.files.every((f) => r.make(f.hasVideo ? 'video' : 'audio', 'm4a', 'cpu'))).map((r) => r.id), 'custom']; }
+    get fileRecipe() { return this.fileRecipes.includes(this.s.fileRecipe) ? this.s.fileRecipe : this.fileRecipes[0]; }
+    #fileStep(f) { return ffStep({ ...this.s, ffRecipe: this.fileRecipe, ffKeep: true, kind: f.hasVideo ? 'video' : 'audio', audioFormat: /\.mp3$/i.test(f.path) ? 'mp3' : 'm4a' }, this.hw); }
+    #processFiles() {
+        if (!this.canDownload) return;
+        const id = this.fileRecipe, r = ffRecipes.find((x) => x.id === id);
+        this.#rememberCommands();
+        this.enqueue(this.files.map((f) => {
+            const step = this.#fileStep(f), what = r ? L(...r.t) : 'ffmpeg';
+            return Object.assign(new Job(fileInfo(f), newOptions({ kind: f.hasVideo ? 'video' : 'audio', ffmpeg: step })),
+                { source: f.path, savedSubtitle: [L('קובץ מהמחשב', 'From this computer'), what, step.sizeMB ? L(`עד ${step.sizeMB} מ״ב`, `up to ${step.sizeMB} MB`) : ''].filter(Boolean).join(' · ') });
+        }));
+        this.files = [];
+        this.changed();
+    }
+
     #clearInput() {
         this.useRanges = false;
         this.#setRanges([{ start: '', end: '' }]);
@@ -394,8 +553,9 @@ export class Model {
         this.changed();
         // live recordings run on their own, so a two-hour stream doesn't hold up everything else
         for (const j of this.jobs) if (j.state === 'queued' && j.info.isLive) this.#start(j);
+        this.#readWaiting();
         if (this.jobs.some((j) => j.isActive && !j.info.isLive)) return;
-        const next = this.jobs.filter((j) => j.state === 'queued' && !j.info.isLive).sort((a, b) => a.order - b.order)[0];
+        const next = this.jobs.filter((j) => j.state === 'queued' && !j.info.isLive && !j.unread).sort((a, b) => a.order - b.order)[0];
         if (next) this.#start(next);
     }
     async #start(job) {
@@ -406,10 +566,10 @@ export class Model {
             Object.assign(job, { state: 'failed', progress: null, detail: L('תקלה פנימית ב-YTD. העתק את היומן ושלח למפתח.', 'An internal YTD error. Copy the log and send it to the developer.') });
             this.bridge?.write(job);
             this.saveHistory();
-            this.report(job);
+            this.tellTest(job);
         }
         // be gentle with the site when going through a whole list
-        if (job.folder && this.jobs.some((j) => j.state === 'queued' && !j.info.isLive)) await sleep(1500);
+        if (!job.source && (job.folder || job.oneOfSeveral) && this.jobs.some((j) => j.state === 'queued' && !j.info.isLive)) await sleep(1500);
         this.pump();
     }
 
@@ -428,7 +588,7 @@ export class Model {
     }
     #requeue(job, overwrite = false) {
         Object.assign(job, { fix: { ...newRemedies(job.startStep), forceOverwrite: overwrite }, state: 'queued', detail: L('ממתין בתור', 'Waiting in queue'), progress: null,
-                             needsCookies: false, needsFolder: false, warning: false, alreadyExisted: false, cancelRequested: false, cancelledByUser: false, order: ++this.#order });
+                             needsCookies: false, needsFolder: false, outdated: false, warning: false, alreadyExisted: false, cancelRequested: false, cancelledByUser: false, order: ++this.#order });
     }
     async retry(job, { browser = null, overwrite = false } = {}) {
         if (job.pending) return;
@@ -438,6 +598,8 @@ export class Model {
         this.saveHistory();
         this.pump();
     }
+    /// What failed because yt-dlp couldn't read the site: worth trying again with a newer yt-dlp.
+    retryOutdated() { for (const j of this.jobs.filter((x) => x.state === 'failed' && x.outdated)) this.#requeue(j); this.saveHistory(); this.pump(); }
     get resumable() { return this.jobs.filter((j) => j.state === 'failed' || j.state === 'cancelled'); }
 
     // ---------- history ----------
@@ -492,19 +654,32 @@ export class Model {
             this.save(key, list.filter((c) => c.pinned || loose.includes(c)));
         };
         add('ytdlpHistory', shellJoin(parseYtdlpArgs(s.advText).args));
-        if (s.ffRecipe === 'custom') { const p = ffStep(s); if (p) add('ffHistory', shellJoin(p.args), p.ext); }
+        if ((this.files.length ? this.fileRecipe : s.ffRecipe) === 'custom') { const p = ffStep({ ...s, ffRecipe: 'custom' }); if (p) add('ffHistory', shellJoin(p.args), p.ext); }
     }
     get advancedCount() {
         const s = this.s;
         return Object.values(s.advValues).filter((v) => v.trim()).length + (parseYtdlpArgs(s.advText).args.length ? 1 : 0) + (ffStep(s) ? 1 : 0);
     }
     notify(title, body) { this.host.notify(title, body); }
-    report(job) {                        // test runs: how each download ended, on stderr
+    tellTest(job) {                      // test runs: how each download ended, on stderr
         if (isTest) console.error(`RESULT|${job.state}|${job.detail}|${job.output ?? '-'}|warning=${job.warning}\n` + job.log.map((l) => '  LOG ' + l).join('\n'));
     }
     details(job) {
+        if (!job) return `YTD ${this.updates.appVersion} · yt-dlp ${this.updates.version} · ${isWin ? 'Windows' : os.platform()} ${os.release()} · ${this.hw}\n`;
         return [`YTD ${this.updates.appVersion} · yt-dlp ${this.updates.version} · ${isWin ? 'Windows' : os.platform()} ${os.release()} · ${this.hw}`, `URL: ${job.info.url}`,
                 `Options: ${job.subtitle}`, `Status: ${job.detail}`, '', ...job.log].join('\n');
+    }
+    /// A problem report, ready to be read and edited before it is sent. About one download, or about the last one that failed.
+    report(id) {
+        const job = this.jobs.find((j) => j.id === id) ?? this.jobs.find((j) => j.state === 'failed');
+        return redact(job ? this.details(job) : this.details(null), os.homedir());
+    }
+    /// Opens a new issue on GitHub with the report in it; the user reads it there and presses the button. The whole report
+    /// is copied too, since a link can carry only a part of a long one (Windows: 2,081 characters).
+    async sendReport(text) {
+        await this.copy(text);
+        const head = `https://github.com/${APP_REPO}/issues/new?title=${encoded(`YTD ${this.updates.appVersion}`)}&body=`;
+        this.host.openURL(head + encoded(fitReport(text, (isWin ? 2000 : 7000) - head.length)));
     }
     #fileGone(job) { Object.assign(job, { fileMissing: true, detail: L('הקובץ לא נמצא. הוא הועבר או נמחק.', 'File not found. It was moved or deleted.') }); this.changed(); }
     openFolder() { mkdirSync(this.s.outputDir, { recursive: true }); this.host.openPath(this.s.outputDir); }
@@ -521,7 +696,23 @@ export class Model {
 
     actions = {
         url: (t) => this.setUrl(String(t), true),
-        drop: (t) => { const l = normalizeLink(t); if (l) this.setUrl(l); },
+        drop: (t) => { if (linksIn(t).length) this.setUrl(t); },
+        files: (list) => this.addFiles(list.map(String).slice(0, 200)),
+        chooseFiles: async () => { const list = await this.host.chooseFiles(); if (list.length) await this.addFiles(list); },
+        dropFile: (p) => { this.files = this.files.filter((f) => f.path !== p); this.changed(); },
+        entries: () => (this.playlist?.entries ?? []).map(({ url, title, uploader, duration, thumbnail }) => ({ url, title, uploader, duration, thumbnail })),
+        /// The playlist's videos that are wanted (by link); choosing some of them also chooses the playlist.
+        choose: (list) => {
+            const want = new Set(list);
+            this.skipped = new Set((this.playlist?.entries ?? []).map((e) => e.url).filter((u) => !want.has(u)));
+            if (this.info) this.wholePlaylist = want.size > 0;
+            this.changed();
+        },
+        audioLang: (l) => { this.audioLang = this.info?.audioLangs.slice(1).includes(l) ? l : null; this.changed(); },
+        subLang: (l) => { this.subLang = this.info?.subChoices?.some((c) => c.code === l) ? l : null; this.changed(); },
+        report: (id) => this.report(id),
+        sendReport: (t) => this.sendReport(String(t)),
+        copyText: (t) => this.copy(String(t)),
         download: () => this.startDownload(),
         refetch: () => this.#scheduleFetch(),
         signInAndRefetch: async (b) => { if (await this.useBrowser(b)) this.#scheduleFetch(); },
@@ -532,6 +723,7 @@ export class Model {
             if (k === 'appearance') this.host.themeChanged(this.s);
             if (k === 'soundName') this.host.playSound(v);
             if (k === 'firefoxProfile') this.cookieProblem = null;
+            if (k === 'shortcutOn' || k === 'shortcut') this.applyShortcut();
             this.changed();
         },
         wholePlaylist: (v) => { this.wholePlaylist = !!v; this.changed(); },
@@ -581,7 +773,7 @@ export class Model {
         retryAll: () => { for (const j of [...this.resumable].sort((a, b) => a.order - b.order || (a.index ?? 0) - (b.index ?? 0))) this.#requeue(j); this.saveHistory(); this.pump(); },
         open: (id) => this.#with(id, (j) => { if (j.state === 'done') { if (j.output && existsSync(j.output)) this.host.openPath(j.output); else this.#fileGone(j); } }),
         reveal: (id) => this.#with(id, (j) => { if (j.output && existsSync(j.output)) this.host.reveal(j.output); else { if (j.state === 'done') this.#fileGone(j); this.openFolder(); } }),
-        copyLink: (id) => this.#with(id, (j) => this.copy(j.info.url)),
+        copyLink: (id) => this.#with(id, (j) => { if (!j.source) this.copy(j.info.url); }),
         copyDetails: (id) => this.#with(id, (j) => this.copy(this.details(j))),
         dragPath: (id) => { const j = this.jobs.find((x) => x.id === id); return j?.state === 'done' && j.output && existsSync(j.output) ? j.output : null; },
 
@@ -600,6 +792,8 @@ export class Model {
 
         checkUpdates: () => this.updates.check(),
         installYtdlp: () => this.updates.installYtdlp(),
+        installNightly: () => this.updates.installNightly(),
+        closeNightly: () => this.updates.closeNightly(),
         installApp: () => { this.updates.installApp(); if (this.updates.notes.mode === 'preview') this.updates.closeNotes(); },
         downloadPage: () => this.host.openURL(`https://github.com/${APP_REPO}/releases/latest`),
         toggleNotes: () => this.updates.toggleNotes(),
@@ -626,8 +820,10 @@ export class Model {
         return {
             hebrew: Lang.hebrew, rev: this.rev, url: this.url, settings, outputDir: shortHome(s.outputDir),
             info: this.info ? info : null, formatRows, fetching: this.fetching, fetchError: this.fetchError, fetchCanRetry: this.fetchCanRetry, fetchNeedsLogin: this.fetchNeedsLogin,
+            links: this.links.length, noText: this.noText, audioLang: this.audioLang, subLang: this.subLang, shortcutTaken: this.shortcutTaken,
+            files: this.files, fileRecipes: this.files.length ? this.fileRecipes : [], fileRecipe: this.files.length ? this.fileRecipe : null,
             pendingDownload: this.pendingDownload, canDownload: this.canDownload, downloadsPlaylist: this.downloadsPlaylist,
-            playlist: pl ? { title: pl.title, count: pl.entries.length, thumbnail: pl.entries[0].thumbnail } : null, wholePlaylist: this.wholePlaylist,
+            playlist: pl ? { title: pl.title, count: pl.entries.length, chosen: this.chosen.length, skipped: [...this.skipped], thumbnail: pl.entries[0].thumbnail } : null, wholePlaylist: this.wholePlaylist,
             useRanges: this.useRanges, ranges: this.ranges.map((r) => ({ ...r, problem: this.rangeProblem(r) })),
             previous: prev.length ? { ...prev[0].view(), count: prev.length } : null,
             options: this.currentOptions(), extra: ytdlpExtra(s.advValues, s.advText), advancedCount: this.advancedCount, hw: this.hw,

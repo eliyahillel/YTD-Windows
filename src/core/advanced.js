@@ -203,8 +203,28 @@ export const enc = (kind, hw) => encoders[kind][hw] ?? encoders[kind].cpu;
 const main = ['-map', '0:V:0', '-map', '0:a:0?'];      // the real video (not the cover picture) and its sound
 const video = (f) => (k, a, hw) => (k === 'video' ? f(hw) : null);
 
+/// A file of at most `mb` megabytes for this many seconds → { video, audio } in kbit/s and the height that looks best at that
+/// rate; null = the video is too long for the size.
+export function sizePlan(mb, seconds) {
+    if (!(mb > 0) || !(seconds > 0)) return null;
+    const total = (mb * 8000 * 0.95) / seconds;                  // 5% for the file's own structure
+    const audio = total >= 1500 ? 128 : total >= 600 ? 96 : total >= 300 ? 64 : 48, video = Math.min(4000, Math.floor(total - audio));
+    return video < 100 ? null : { video, audio, height: video >= 3000 ? 1080 : video >= 1000 ? 720 : video >= 450 ? 480 : 360 };
+}
+/// The size typed for the "small" recipe, in megabytes (25 when it isn't a number).
+export const sizeLimit = (v) => { const n = Number(String(v ?? '').replace(/[^0-9.]/g, '')); return n >= 1 && n <= 100_000 ? n : 25; };
+/// The "small" recipe's parameters for a plan.
+export const smallArgs = (p, hw) => [...main, '-vf', `scale=-2:'min(${p.height},ih)'`, ...enc('h264rate', hw).map((x) => (x === '2500k' ? `${p.video}k` : x)), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', `${p.audio}k`, '-movflags', '+faststart'];
+
 /// `make(kind, audioFormat, hw)` → { args, ext } or null when it doesn't apply to this kind of file.
+/// `fileOnly`: for a file that is already on the computer (a download has these choices on the main screen).
 export const ffRecipes = [
+    { id: 'mp4', fileOnly: true, t: ['\u200FMP4 רגיל', 'Regular MP4'], tag: 'H264',
+      h: ['H.264 עם קול AAC. נפתח בכל תוכנה ובכל מכשיר.', 'H.264 with AAC sound. Opens in every app and on every device.'],
+      make: video((hw) => ({ args: [...main, ...enc('h264', hw), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart'], ext: 'mp4' })) },
+    { id: 'mp3', fileOnly: true, t: ['\u200FMP3, רק הקול', 'MP3, sound only'], tag: 'MP3',
+      h: ['פס הקול לבד, באיכות הגבוהה ביותר של MP3.', "The soundtrack alone, at MP3's highest quality."],
+      make: () => ({ args: ['-map', '0:a:0', '-c:a', 'libmp3lame', '-q:a', '0'], ext: 'mp3' }) },
     { id: 'prores', t: ['\u200FProRes לעריכה', 'ProRes for editing'], tag: 'ProRes',
       h: ['קובץ גדול שרץ חלק ב-DaVinci Resolve וב-Premiere. ההמרה נעשית במעבד, אז היא לוקחת זמן.',
           'A large file that edits smoothly in DaVinci Resolve and Premiere. Converted on the processor, so it takes a while.'],
@@ -214,8 +234,8 @@ export const ffRecipes = [
           'About the same quality in half the space. Opens on recent phones and TVs. On Windows you may need a player such as VLC.'],
       make: video((hw) => ({ args: [...main, ...enc('hevc', hw), '-pix_fmt', 'yuv420p', '-tag:v', 'hvc1', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart'], ext: 'mp4' })) },
     { id: 'small', t: ['קטן לשליחה', 'Small, for sharing'], tag: 'small',
-      h: ['ברזולוציה 720p ובקצב נמוך. מתאים לוואטסאפ ולמייל.', '720p at a low bitrate. Good for WhatsApp and email.'],
-      make: video((hw) => ({ args: [...main, '-vf', "scale=-2:'min(720,ih)'", ...enc('h264rate', hw), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart'], ext: 'mp4' })) },
+      h: ['קובץ שלא עובר את הגודל שתבחר, לוואטסאפ ולמייל. האיכות מחושבת לפי אורך הסרטון.', "A file that stays under the size you choose, for WhatsApp and email. The quality follows from the video's length."],
+      make: video(() => ({ args: [], ext: 'mp4' })) },                    // worked out when the length is known: sizePlan, smallArgs
     { id: 'vertical', t: ['אנכי 9:16', 'Vertical 9:16'], tag: '9x16',
       h: ['חותך את מרכז התמונה לפורמט של סטוריז, שורטס וטיקטוק.', 'Crops the middle of the picture to the Stories, Shorts and TikTok format.'],
       make: video((hw) => ({ args: [...main, '-vf', "crop='min(iw,ih*9/16)':ih,scale=1080:1920,setsar=1", ...enc('h264', hw), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k'], ext: 'mp4' })) },
@@ -260,9 +280,11 @@ export function parseFFmpegArgs(text) {
     return { args, ext };
 }
 
-/// The ffmpeg step the current choices ask for, or null: { args, ext, tag, keepOriginal, fallback? }.
+/// The ffmpeg step the current choices ask for, or null: { args, ext, tag, keepOriginal, fallback?, sizeMB? }.
+/// `sizeMB`: the most the new file may weigh; its parameters are worked out from the length (`smallArgs`).
 /// `fallback`: the same step on the processor, if the graphics card's encoder refuses this video.
-export function ffStep({ ffRecipe, ffCustom, ffExt, ffKeep, kind, audioFormat }, hw = 'cpu') {
+export function ffStep({ ffRecipe, ffCustom, ffExt, ffKeep, ffSize, kind, audioFormat }, hw = 'cpu') {
+    if (kind === 'subs') return null;
     if (ffRecipe === 'custom') {
         const p = parseFFmpegArgs(ffCustom);
         if (!p.args.length) return null;
@@ -273,6 +295,7 @@ export function ffStep({ ffRecipe, ffCustom, ffExt, ffKeep, kind, audioFormat },
     const made = r?.make(kind, audioFormat, hw);
     if (!made) return null;
     const step = { ...made, tag: r.tag, keepOriginal: ffKeep };
+    if (r.id === 'small') return { ...step, sizeMB: sizeLimit(ffSize) };
     const cpu = r.make(kind, audioFormat, 'cpu').args;
     if (cpu.join(' ') !== made.args.join(' ')) step.fallback = cpu;
     return step;

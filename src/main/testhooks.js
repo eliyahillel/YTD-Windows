@@ -17,6 +17,9 @@ export function run({ m, win, settingsWin, openSettings, leave, writeFileSync })
         act: (s) => m.actions[s.args[0]](...s.args.slice(1)),
         settings: () => openSettings(),
         leave: () => { leave(); },
+        shortcut: () => m.downloadCopied(),
+        clipboard: (s) => { process.env.YTD_CLIPBOARD = s.text; },
+        shown: () => win().isVisible(),
         size: (s) => target(s).setContentSize(s.w, s.h),
         js: (s) => target(s).webContents.executeJavaScript(s.code, true),
         shot: async (s) => {
@@ -51,7 +54,7 @@ export function run({ m, win, settingsWin, openSettings, leave, writeFileSync })
         },
         set: (s) => { Object.assign(m, s.values); m.changed(); },
         // sample rows for pictures: drawn as given, never downloaded
-        rows: (s) => { m.jobs = s.rows.map((r, i) => ({ pending: false, isActive: false, info: {}, view: () => ({ id: 'r' + i, progress: null, output: null, warning: false, date: Date.now(), kind: 'video', errorLine: '', ...r }), toHistory: () => ({}), ...r, id: 'r' + i })); m.changed(); },
+        rows: (s) => { m.jobs = s.rows.map((r, i) => ({ pending: false, isActive: false, info: {}, log: ['=== a sample'], subtitle: r.subtitle, view: () => ({ id: 'r' + i, progress: null, output: null, warning: false, date: Date.now(), kind: 'video', errorLine: '', ...r }), toHistory: () => ({}), ...r, id: 'r' + i })); m.changed(); },
     };
     if (!process.env.YTD_TESTPORT) return;
     const wire = connect(Number(process.env.YTD_TESTPORT), '127.0.0.1');

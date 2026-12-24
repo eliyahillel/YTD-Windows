@@ -32,12 +32,16 @@ export class Job {
     restored = false;            // came back unfinished from the previous launch
     outDir = null;               // a folder of its own (DaVinci panel downloads)
     bridgeID = null;             // set when the DaVinci panel asked for this download
+    oneOfSeveral = false;        // pasted together with other links
+    unread = false;              // only the link is known: its details are read while it waits
+    source = null;               // a file on this computer to work on, instead of a download
     state = 'queued';
     progress = null;
     detail = L('ממתין בתור', 'Waiting in queue');
     output = null;
     needsCookies = false;
     needsFolder = false;
+    outdated = false;            // yt-dlp couldn't read the site: a newer one may
     warning = false;             // finished, but not quite as asked
     alreadyExisted = false;
     fileMissing = false;
@@ -46,6 +50,7 @@ export class Job {
     process = null;
     cancelRequested = false;
     cancelledByUser = false;
+    workDir = null;              // only the text is wanted: a folder of its own until the text is ready
     basePath = null;
     lastPP = null;
     stalled = false;
@@ -68,23 +73,36 @@ export class Job {
         this.info = info;
         this.opts = opts;
         this.range = range;      // [start, end|null] in seconds
-        this.startStep = info.clientStep || 0;      // the YouTube route that worked for the preview
+        this.#route();
+    }
+    #route() {
+        this.startStep = this.info.clientStep || 0;      // the YouTube route that worked for the preview
         this.fix = newRemedies(this.startStep);
     }
 
     note(s) { this.log.push(s); if (this.log.length > 400) this.log.splice(0, this.log.length - 400); }
+
+    /// The video's details arrived after the download was asked for: the options that depend on them.
+    learn() {
+        const o = this.opts, i = this.info;
+        this.#route();
+        o.maxH264 = i.maxH264;
+        o.videoMax = i.maxHeight;
+        o.subTracks = o.kind === 'subs' ? (i.subChoices ?? []).slice(0, 1).map((c) => c.code) : i.subTracks?.[o.autoSubs === false ? 'own' : 'all'] ?? null;
+    }
 
     get isActive() { return this.state === 'running' || this.state === 'processing'; }
     get pending() { return this.isActive || this.state === 'queued'; }
 
     static fromHistory(h) {
         const p = h.pending;
-        const j = new Job(historyInfo(h), p ? newOptions(p.opts) : newOptions({ kind: h.audio ? 'audio' : 'video' }),
+        const j = new Job(historyInfo(h), p ? newOptions(p.opts) : newOptions({ kind: h.text ? 'subs' : h.audio ? 'audio' : 'video' }),
                           p?.hasRange ? [p.rangeStart, p.rangeEnd ?? null] : null);
         j.date = new Date(h.date);
+        j.source = h.source ?? null;
         if (p) {
             Object.assign(j, { rangeName: p.rangeName ?? null, nameTimes: !!p.nameTimes, folder: p.folder ?? null, index: p.index ?? null, indexWidth: p.indexWidth ?? 2,
-                               outDir: p.outDir ?? null, bridgeID: p.bridgeID ?? null, basePath: p.basePath ?? null, restored: true, state: 'cancelled',
+                               outDir: p.outDir ?? null, bridgeID: p.bridgeID ?? null, basePath: p.basePath ?? null, unread: !!p.unread, savedSubtitle: h.source ? h.subtitle : null, restored: true, state: 'cancelled',
                                detail: L('לא הושלם בפעם הקודמת', 'Not finished last time') });
         } else {
             Object.assign(j, { savedSubtitle: h.subtitle, state: 'done', progress: 1, detail: h.detail, output: h.output ?? null });
@@ -95,10 +113,10 @@ export class Job {
     toHistory() {
         const i = this.info, r = this.range;
         return { videoID: i.id, ...(i.idIsFileName && { idIsFileName: true }), url: i.url, title: i.title, uploader: i.uploader, thumbnail: i.thumbnail, subtitle: this.subtitle, detail: this.detail,
-                 output: this.output, date: this.date.toISOString(), audio: this.opts.kind === 'audio',
+                 output: this.output, date: this.date.toISOString(), audio: this.opts.kind === 'audio', ...(this.opts.kind === 'subs' && { text: true }), ...(this.source && { source: this.source }),
                  pending: this.state === 'done' ? null : { opts: this.opts, hasRange: !!r, rangeStart: r?.[0] ?? 0, rangeEnd: r?.[1] ?? null,
                      rangeName: this.rangeName, nameTimes: this.nameTimes, folder: this.folder, index: this.index, indexWidth: this.indexWidth, duration: i.duration,
-                     outDir: this.outDir, bridgeID: this.bridgeID, live: i.isLive, basePath: i.isLive ? this.basePath : null } };
+                     outDir: this.outDir, bridgeID: this.bridgeID, live: i.isLive, basePath: i.isLive ? this.basePath : null, ...(this.unread && { unread: true }) } };
     }
 
     /// Unfinished work worth offering again after a relaunch (not what the user cancelled on purpose).
@@ -141,6 +159,6 @@ export class Job {
     view() {
         const { id, state, progress, detail, output, warning, alreadyExisted, needsCookies, needsFolder, fileMissing, errorLine, restored, subtitle } = this;
         return { id, state, progress, detail, output, warning, alreadyExisted, needsCookies, needsFolder, fileMissing, errorLine, restored, subtitle,
-                 title: this.info.title, thumbnail: this.info.thumbnail, isLive: this.info.isLive, kind: this.opts.kind, date: this.date.getTime() };
+                 title: this.info.title, thumbnail: this.info.thumbnail, isLive: this.info.isLive, kind: this.opts.kind, date: this.date.getTime(), uploader: this.info.uploader, local: !!this.source };
     }
 }

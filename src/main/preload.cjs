@@ -1,9 +1,10 @@
 // The windows talk to the app only through these calls.
-const { contextBridge, ipcRenderer } = require('electron/renderer');
+const { contextBridge, ipcRenderer, webUtils } = require('electron/renderer');
 
 contextBridge.exposeInMainWorld('ytd', {
     init: () => ipcRenderer.invoke('ytd:init'),
     act: (name, ...args) => ipcRenderer.invoke('ytd:act', name, args),
+    pathOf: (file) => webUtils.getPathForFile(file),
     settings: () => ipcRenderer.send('ytd:settings'),
     jobMenu: (id) => ipcRenderer.send('ytd:jobMenu', id),
     drag: (id) => ipcRenderer.send('ytd:drag', id),

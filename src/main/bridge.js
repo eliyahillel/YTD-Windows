@@ -3,10 +3,7 @@
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { L } from '../core/lang.js';
-import { isYouTube } from '../core/text.js';
-import { classify, friendlyError } from '../core/errors.js';
 import { CODECS, newOptions } from '../core/options.js';
-import { looksDegraded, videoInfo } from '../core/info.js';
 import { dataDir } from './env.js';
 import { Job } from './job.js';
 
@@ -68,21 +65,10 @@ export class Bridge {
 
     /// The video's details for a panel request (the main window's preview is not involved).
     async #details(u) {
-        const m = this.m;
-        let useCookies = true, res = await m.fetchJSON(u, { useCookies });
-        if (!res.obj && classify(res.err, null) === 'cookies') { useCookies = false; res = await m.fetchJSON(u, { useCookies }); }
-        if (!res.obj) {
-            return { problem: res.timedOut ? L('האתר לא ענה. בדוק את החיבור ונסה שוב.', "The site didn't answer. Check the connection and try again.") : friendlyError(res.err, classify(res.err, null)) };
-        }
-        if (res.obj._type === 'playlist') return { problem: L('פלייליסטים עוד לא נתמכים בפאנל. אפשר להוריד אותם בחלון של YTD.', "Playlists aren't supported in the panel yet. You can download them in the YTD window.") };
-        let info = videoInfo(res.obj, u);
-        if (isYouTube(u) && looksDegraded(info)) {
-            const alt = await m.fetchJSON(u, { useCookies, clientStep: 1 });
-            const v2 = alt.obj && videoInfo(alt.obj, u);
-            if (v2 && (v2.maxHeight ?? 0) > (info.maxHeight ?? 0)) info = { ...v2, clientStep: 1 };
-        }
-        if (info.isLive || info.liveStatus === 'is_upcoming') return { problem: L('שידורים חיים עוד לא נתמכים בפאנל. אפשר להקליט אותם בחלון של YTD.', "Live streams aren't supported in the panel yet. You can record them in the YTD window.") };
-        return { info };
+        const { info, playlist, problem } = await this.m.readLink(u);
+        if (playlist) return { problem: L('פלייליסטים עוד לא נתמכים בפאנל. אפשר להוריד אותם בחלון של YTD.', "Playlists aren't supported in the panel yet. You can download them in the YTD window.") };
+        if (info?.isLive || info?.liveStatus === 'is_upcoming') return { problem: L('שידורים חיים עוד לא נתמכים בפאנל. אפשר להקליט אותם בחלון של YTD.', "Live streams aren't supported in the panel yet. You can record them in the YTD window.") };
+        return problem != null ? { problem } : { info };
     }
 
     write(j) {

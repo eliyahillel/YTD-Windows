@@ -10,7 +10,7 @@ jobs:
   app:
     if: ${{ !inputs.pictures }}
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -27,6 +27,9 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 6
       - run: node scripts/check-hard.mjs
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+      - run: node scripts/check-features.mjs
         if: ${{ !cancelled() }}
         timeout-minutes: 8
       - run: node scripts/check-panel.mjs panel.png

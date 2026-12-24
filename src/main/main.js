@@ -1,5 +1,5 @@
 // The Electron side: windows, dialogs, notifications, the taskbar button, and the way in and out of the app.
-import { app, BrowserWindow, Menu, Notification, clipboard, dialog, ipcMain, nativeImage, nativeTheme, net, powerSaveBlocker, screen, shell } from 'electron';
+import { app, BrowserWindow, Menu, Notification, Tray, clipboard, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, net, powerSaveBlocker, screen, shell } from 'electron';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -100,22 +100,57 @@ const host = {
         const r = await dialog.showOpenDialog(settingsWin?.isFocused() ? settingsWin : win, { properties: ['openDirectory', 'createDirectory'], defaultPath: from });
         return r.canceled ? null : r.filePaths[0] ?? null;
     },
+    async chooseFiles() {
+        if (isTest) return env.YTD_CHOOSE ? [env.YTD_CHOOSE] : [];
+        const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] });
+        return r.canceled ? [] : r.filePaths;
+    },
+    /// The shortcut that works in every program, or none (null) → false when another program has it.
+    setShortcut(keys, pressed) {
+        if (isTest) return keys !== env.YTD_TAKEN;
+        globalShortcut.unregisterAll();
+        try { return !keys || globalShortcut.register(keys, pressed); } catch { return false; }
+    },
+    /// A word about something that was asked for from outside the window.
+    tell(title, body) { if (isTest) console.error(`TELL|${title}|${body}`); else banner(title, body); },
     notify(title, body) {
         if (m.s.soundOn) playSound(m.s.soundName);
         if (isTest || (alive() && win.isFocused())) return;
-        const n = new Notification({ title, body, silent: true });
-        shown.add(n);                        // kept until it is gone, or a click on it could be lost
-        for (const e of ['click', 'close', 'failed']) n.on(e, () => shown.delete(n));
-        n.on('click', showMain);
-        n.show();
-        if (alive()) win.flashFrame(true);
+        banner(title, body);
+        if (alive() && win.isVisible()) win.flashFrame(true);
     },
     themeChanged(s) {
         nativeTheme.themeSource = s.appearance;
         settingsWin?.setTitle(L('הגדרות', 'Settings'));
+        trayMenu();
     },
     quit() { quitting = true; app.quit(); },
 };
+function banner(title, body) {
+    const n = new Notification({ title, body, silent: true });
+    shown.add(n);                        // kept until it is gone, or a click on it could be lost
+    for (const e of ['click', 'close', 'failed']) n.on(e, () => shown.delete(n));
+    n.on('click', showMain);
+    n.show();
+}
+
+// ---------- in the background: with the global shortcut on, closing the window leaves YTD next to the clock ----------
+
+let tray = null;
+function trayMenu() { tray?.setContextMenu(Menu.buildFromTemplate([{ label: L('פתח את YTD', 'Open YTD'), click: showMain }, { type: 'separator' }, { label: L('צא', 'Quit'), click: () => { if (m.hasActive) showMain(); leave(true); } }])); }
+function toBackground() {
+    win.hide();
+    settingsWin?.close();
+    if (!tray && !isTest) {
+        tray = new Tray(nativeImage.createFromPath(path.join(ui, 'icon.png')).resize({ width: 16, height: 16 }));
+        tray.setToolTip('YTD');
+        tray.on('click', showMain);
+        trayMenu();
+    }
+    if (m.s.backgroundNoticeShown) return;
+    m.save('backgroundNoticeShown', true);
+    host.tell(L('YTD ממשיך לפעול ברקע', 'YTD keeps running in the background'), L('כדי שקיצור המקלדת יעבוד. יוצאים דרך הסמל שליד השעון.', 'So the keyboard shortcut works. To quit, use the icon next to the clock.'));
+}
 
 // ---------- windows ----------
 
@@ -136,7 +171,9 @@ function secure(w) {
         ]).popup({ window: w });
     });
     w.webContents.on('before-input-event', (e, i) => {
-        if (i.type === 'keyDown' && i.key === ',' && (i.control || i.meta)) { openSettings(); e.preventDefault(); }
+        if (i.type !== 'keyDown' || !(i.control || i.meta) || i.alt) return;
+        if (i.key === ',') { openSettings(); e.preventDefault(); }
+        if (i.code === 'KeyO' && w === win) { m.actions.chooseFiles(); e.preventDefault(); }
     });
 }
 
@@ -178,8 +215,10 @@ function showMain() {
     win.focus();
 }
 
-/// Closing the window quits the app. Downloads in progress: ask first. A live recording gets time to finish its file.
-async function leave() {
+/// Closing the window quits the app (unless the global shortcut needs it). Downloads in progress: ask first. A live
+/// recording gets time to finish its file.
+async function leave(really = false) {
+    if (m.s.shortcutOn && !really) return toBackground();
     if (m.hasActive) {
         const recording = m.jobs.some((j) => j.isActive && j.info.isLive);
         const i = await m.ask({ title: L('יש הורדות פעילות', 'Downloads are in progress'),
@@ -220,7 +259,9 @@ function push() {
 
 ipcMain.handle('ytd:init', (e) => { sent.set(e.sender.id, { $rows: new Map(), $ids: null }); pushSoon(); return { test: isTest, win: isWin }; });
 ipcMain.handle('ytd:act', async (_e, name, args) => {
-    if (Object.hasOwn(m.actions, name)) await m.actions[name](...args);
+    if (!Object.hasOwn(m.actions, name)) return;
+    const answer = await m.actions[name](...args);
+    if (typeof answer === 'string' || Array.isArray(answer)) return answer;
 });
 ipcMain.on('ytd:settings', openSettings);
 ipcMain.on('ytd:openURL', (_e, u) => { if (/^https:\/\//.test(u)) host.openURL(u); });
@@ -230,7 +271,7 @@ ipcMain.on('ytd:jobMenu', (e, id) => {
     if (!j) return;
     Menu.buildFromTemplate([
         ...(j.state === 'done' ? [{ label: L('פתח', 'Open'), click: () => a.open(id) }, { label: L('הצג בתיקייה', 'Show in folder'), click: () => a.reveal(id) }] : []),
-        { label: L('העתק קישור', 'Copy link'), click: () => a.copyLink(id) },
+        ...(j.source ? [] : [{ label: L('העתק קישור', 'Copy link'), click: () => a.copyLink(id) }]),
         { label: L('העתק את יומן ההורדה', 'Copy the download log'), click: () => a.copyDetails(id) },
         { type: 'separator' },
         { label: L('הסר מהרשימה', 'Remove from list'), click: () => a.remove(id) },
@@ -248,6 +289,7 @@ app.on('second-instance', (_e, argv) => {
 app.on('before-quit', () => { quitting = true; });
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
     m?.bridge?.stop();
     m?.killAll();
     clearCookieFiles();

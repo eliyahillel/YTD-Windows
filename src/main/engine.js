@@ -1,16 +1,17 @@
 // The download engine: yt-dlp's arguments, its progress, checking the finished file, recovering from failures,
 // and the optional ffmpeg step at the end. `m` is the app model (model.js).
 import { existsSync, statSync } from 'node:fs';
-import { mkdir, open, readFile, readdir, rename, rm, rmdir, stat, statfs, unlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, readdir, rename, rm, rmdir, stat, statfs, unlink, utimes, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import { L } from '../core/lang.js';
 import { asciiName, fileSize, formatTime, isYouTube } from '../core/text.js';
-import { MTIME_FLAG, hebrewToo, shellJoin } from '../core/advanced.js';
+import { MTIME_FLAG, hebrewToo, shellJoin, sizePlan, smallArgs } from '../core/advanced.js';
 import { classify, friendlyError } from '../core/errors.js';
 import { changesLength, convertedTo, extraArgs, hasExtras, needsConversion, optionArgs, overriddenExtension, overridesFormat, plainNames, wantsUploadDate } from '../core/options.js';
 import { formatsUnknown, recordsInMpegts, sameVideoLink, videoInfo } from '../core/info.js';
-import { cutSrt } from '../core/srt.js';
+import { cutSrt, transcript } from '../core/srt.js';
 import { env, isWin, shortHome } from './env.js';
 import { Tools } from './tools.js';
 import { interrupt, killTree, runProcess, running } from './run.js';
@@ -43,7 +44,7 @@ export function titleField(job, dir, suffix, win = isWin) {
 }
 
 export function buildArgs(m, job, { attempt = 1, cookies = [], hw = 'cpu', win = isWin } = {}) {
-    const real = jobDir(m, job), esc = (s) => s.replaceAll('%', '%%');
+    const real = job.workDir ?? jobDir(m, job), esc = (s) => s.replaceAll('%', '%%');
     const dir = esc(real).replace(/[\\/]+$/, '');
     // "Plain ASCII file names": no spaces, brackets or Hebrew in what YTD itself adds either
     const plain = plainNames(job.opts), number = job.index != null ? String(job.index).padStart(Math.max(2, job.indexWidth), '0') : null;
@@ -73,7 +74,7 @@ export function buildArgs(m, job, { attempt = 1, cookies = [], hw = 'cpu', win =
     if (job.fix.forceOverwrite) a.push('--force-overwrites');
     const o = job.fix.noEmbed ? { ...job.opts, embed: false } : job.opts;
     a.push(...optionArgs(o, { softwareEncode: job.fix.softwareEncode, isLive: job.info.isLive, hw, mpegts: recordsInMpegts(job.info, o) }));
-    if (job.range && !job.info.isLive) {
+    if (job.range && !job.info.isLive && o.kind !== 'subs') {
         const [s, e] = job.range;
         // the whole video's chapters don't belong in a clip: players would show it as long as the video
         a.push('--download-sections', `*${s.toFixed(3)}-${e != null ? e.toFixed(3) : 'inf'}`, '--force-keyframes-at-cuts', '--no-embed-chapters');
@@ -84,6 +85,7 @@ export function buildArgs(m, job, { attempt = 1, cookies = [], hw = 'cpu', win =
     // File name ends with what was downloaded, e.g. "[1080p60 H264]" or "[MP3]"
     let tag;
     if (overridesFormat(o)) tag = plain ? '_%(height&{}p_|)s%(format_id)s' : ' [%(height&{}p |)s%(format_id)s]';
+    else if (o.kind === 'subs') tag = '';
     else if (o.kind === 'audio') tag = plain ? `_${o.audioFormat.toUpperCase()}` : ` [${o.audioFormat.toUpperCase()}]`;
     else {
         // the codec that is really in the file (a site may not have the one that was asked for); a clip or a conversion
@@ -152,7 +154,7 @@ function handleLine(m, job, line, isErr) {
         // on the case; stop here and decide ourselves, before anything is touched.
         // (A short download can be over before this line is read: a file made since the attempt began is its own.)
         const target = finalPath(job);
-        if (!job.fix.forceOverwrite && !job.qualityAbort && !job.existingFile && exists(target) && !ownFile(m, job, target)) {
+        if (job.opts.kind !== 'subs' && !job.fix.forceOverwrite && !job.qualityAbort && !job.existingFile && exists(target) && !ownFile(m, job, target)) {
             job.existingFile = target;
             stopAtOnce(job);
         }
@@ -434,12 +436,13 @@ async function qualityRemedy(m, job, gap) {
 
 // ---------- endings ----------
 
-function ended(m, job) { m.bridge?.write(job); m.saveHistory(); m.report(job); m.changed(); }
+function ended(m, job) { m.bridge?.write(job); m.saveHistory(); m.tellTest(job); m.changed(); }
 
-function fail(m, job, message) {
-    Object.assign(job, { state: 'failed', progress: null, detail: message });
+/// `outdated`: yt-dlp couldn't read the site, which a newer yt-dlp often can.
+export function fail(m, job, message, outdated = false) {
+    Object.assign(job, { state: 'failed', progress: null, detail: message, outdated });
     job.note(`FAILED: ${message}`);
-    m.updates.afterFailure();
+    if (!job.source) m.updates.afterFailure(outdated);
     ended(m, job);
     m.notify(L('ההורדה נכשלה', 'Download failed'), job.info.title);
 }
@@ -524,9 +527,13 @@ async function finish(m, job, note, warning = false, processExisting = false) {
     if (step && !job.ffDone && (!job.alreadyExisted || processExisting) && job.output) {
         job.ffDone = true;
         job.state = 'processing';
-        const [n, w] = await runFFmpeg(m, job, step, job.output);
-        note = n ?? note;
-        warning = w || warning;
+        const r = await runFFmpeg(m, job, step, job.output);
+        if (r.out) job.output = r.out;
+        else {
+            warning = true;
+            note = r.cancelled ? L('העיבוד בוטל. נשמר הקובץ המקורי.', 'Processing cancelled. The original file was kept.') : L(`העיבוד ב-ffmpeg נכשל, נשמר הקובץ המקורי: ${r.error}`, `ffmpeg processing failed, the original file was kept: ${r.error}`);
+        }
+        if (r.out && !step.keepOriginal) await m.host.trash(r.input).catch(() => {});
     }
     const size = sizeOf(job.output ?? '');
     Object.assign(job, { state: 'done', progress: 1, warning, date: new Date(),
@@ -534,19 +541,21 @@ async function finish(m, job, note, warning = false, processExisting = false) {
     await cleanPartials(m, job);          // nothing half-made stays next to the finished file
     job.note(`DONE: ${job.detail}`);
     ended(m, job);
-    m.notify(L('ההורדה הושלמה', 'Download complete'), job.info.title);
+    m.notify(job.source ? L('העיבוד הושלם', 'Processing complete') : L('ההורדה הושלמה', 'Download complete'), job.info.title);
 }
 
-/// The ffmpeg step → [note, warning]; the original stays if anything fails.
-async function runFFmpeg(m, job, step, input) {
+/// The ffmpeg step → { out, input }, { cancelled } or { error }. The file it works on isn't touched.
+async function runFFmpeg(m, job, step, input, dir = path.dirname(input)) {
     const ff = Tools.find('ffmpeg');
-    if (!ff) return [L('ffmpeg לא נמצא. נשמר הקובץ המקורי.', 'ffmpeg not found. The original file was kept.'), true];
-    const base = stem(input), ext = step.ext || path.extname(input).slice(1);
+    if (!ff) return { error: L('ffmpeg לא נמצא', 'ffmpeg not found') };
+    const base = path.join(dir, path.parse(input).name), ext = step.ext || path.extname(input).slice(1), limit = (step.sizeMB ?? 0) * 1e6;
     let out = `${base} [${step.tag}].${ext}`;
     for (let n = 2; exists(out); n++) out = `${base} [${step.tag}] (${n}).${ext}`;
     const duration = (await probeMedia(input))?.duration ?? expectedDuration(job);
-    let lastErr = '', r;
-    for (const args of [step.args, step.fallback].filter(Boolean)) {
+    let lastErr = '', r, plan = step.sizeMB ? sizePlan(step.sizeMB, duration) : null, hw = m.hw, args = step.args;
+    if (step.sizeMB && !plan) return { error: L(`הסרטון ארוך מדי בשביל קובץ של ${step.sizeMB} מ״ב`, `the video is too long for a ${step.sizeMB} MB file`) };
+    for (let tries = 1; ; tries++) {
+        if (plan) args = smallArgs(plan, hw);
         job.detail = L('מעבד עם ffmpeg…', 'Processing with ffmpeg…');
         job.progress = null;
         job.note(`ffmpeg: ${shellJoin(args)} → ${out}`);
@@ -563,26 +572,74 @@ async function runFFmpeg(m, job, step, input) {
                 m.changed();
             } });
         job.process = null;
-        if (job.cancelRequested || (r.status === 0 && sizeOf(out) >= 512)) break;
-        job.note(`ffmpeg failed (${r.status}): ${lastErr}`);
-        await removeSoon(out);
-    }
-    if (job.cancelRequested || r.status !== 0 || sizeOf(out) < 512) {
-        await removeSoon(out);
-        if (job.cancelRequested) {
-            job.cancelRequested = false;
-            return [L('העיבוד בוטל. נשמר הקובץ המקורי.', 'Processing cancelled. The original file was kept.'), true];
+        const size = sizeOf(out), ok = r.status === 0 && size >= 512;
+        if (job.cancelRequested) break;
+        if (ok && plan && size > limit && tries < 6) {              // encoders only aim at a rate: aim lower and do it again
+            job.note(`${size} bytes is over the limit of ${limit}`);
+            plan = { ...plan, video: Math.floor(plan.video * (limit / size) * 0.95) };
+        } else if (ok) return { out, input };
+        else {
+            job.note(`ffmpeg failed (${r.status}): ${lastErr}`);
+            if (plan ? hw === 'cpu' : !step.fallback || args === step.fallback) break;
+            hw = 'cpu';                                             // the graphics card's encoder refused this video
+            args = step.fallback;
         }
-        return [L(`העיבוד ב-ffmpeg נכשל, נשמר הקובץ המקורי: ${lastErr}`, `ffmpeg processing failed, the original file was kept: ${lastErr}`), true];
+        await removeSoon(out);
     }
-    if (!step.keepOriginal) await m.host.trash(input).catch(() => {});
-    job.output = out;
-    return [null, false];
+    await removeSoon(out);
+    if (!job.cancelRequested) return { error: lastErr };
+    job.cancelRequested = false;
+    return { cancelled: true };
+}
+
+/// Work on a file that is already on this computer. The new file goes next to it, or to the downloads folder when that
+/// place can't be written to (a camera's card, a network drive).
+async function runFile(m, job) {
+    Object.assign(job, { state: 'processing', progress: null, errorLine: '', warning: false, fileMissing: false, detail: L('מעבד עם ffmpeg…', 'Processing with ffmpeg…') });
+    m.changed();
+    if (!exists(job.source)) return fail(m, job, L('הקובץ לא נמצא. הוא הועבר או נמחק.', 'File not found. It was moved or deleted.'));
+    let dir = path.dirname(job.source);
+    try { const t = path.join(dir, `.ytd-write-test-${randomUUID()}`); await writeFile(t, 'x'); await rm(t, { force: true, maxRetries: 5, retryDelay: 100 }); } catch { dir = jobDir(m, job); await mkdir(dir, { recursive: true }).catch(() => {}); }
+    const r = await runFFmpeg(m, job, job.opts.ffmpeg, job.source, dir);
+    if (r.cancelled) return markCancelled(m, job);
+    if (!r.out) return fail(m, job, L(`העיבוד נכשל: ${r.error}`, `Processing failed: ${r.error}`));
+    Object.assign(job, { output: r.out, ffDone: true });
+    return finish(m, job, null);
+}
+
+/// The text of a video that was asked for without the video: the files yt-dlp left in the work folder become subtitles or
+/// a transcript in the downloads folder. Nothing that is already there is replaced. → an error's text, or null.
+async function takeText(m, job) {
+    const o = job.opts, dir = jobDir(m, job), made = [];
+    for (const n of (await readdir(job.workDir)).filter((f) => f.endsWith('.srt')).sort()) {
+        let text = await readFile(path.join(job.workDir, n), 'utf8');
+        if (job.range) text = cutSrt(text, ...job.range);
+        if (o.textFormat === 'txt') text = transcript(text) ?? '';
+        if (!text.trim()) continue;
+        // ("en-orig" is English; "iw" is Hebrew's old code; Notepad and Excel recognize Hebrew by the mark at the start)
+        const m2 = /^(.*)\.([A-Za-z]{2,3}(?:-[\w-]+)?)\.srt$/.exec(n), lang = m2 && '.' + m2[2].replace(/-orig$/, '').replace(/^iw\b/, 'he');
+        const name = m2 ? m2[1] : path.parse(n).name, data = o.textFormat === 'txt' ? '\uFEFF' + text.replace(/\r?\n/g, '\r\n') : text;
+        for (let i = 1; ; i++) {
+            const to = path.join(dir, `${name}${i > 1 ? ` (${i})` : ''}${lang ?? ''}.${o.textFormat}`);
+            if (exists(to) && await readFile(to, 'utf8').catch(() => null) !== data) continue;           // another text by that name
+            job.alreadyExisted = exists(to);
+            await writeFile(to, data);
+            made.push(to);
+            break;
+        }
+    }
+    job.output = made[0] ?? null;
+    return made.length ? null : L('אין כתוביות לסרטון הזה', 'This video has no subtitles');
 }
 
 // ---------- one download, from start to end ----------
 
 export async function runJob(m, job) {
+    if (job.source) return runFile(m, job);
+    try { return await download(m, job); } finally { if (job.workDir) { await rm(job.workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); job.workDir = null; } }
+}
+
+async function download(m, job) {
     Object.assign(job, { state: 'running', ffDone: false, errorLine: '', progress: null, warning: false, alreadyExisted: false,
                          needsCookies: false, needsFolder: false, fileMissing: false, qualityUncertain: false,
                          detail: m.updates.updating ? L('ממתין לעדכון yt-dlp…', 'Waiting for yt-dlp update…') : L('מתחבר…', 'Connecting…') });
@@ -594,17 +651,19 @@ export async function runJob(m, job) {
     if (problem) return fail(m, job, problem);
 
     // Playlist entries don't know their formats; look them up when the choice depends on it
-    const o = job.opts, wasLive = job.restored && job.info.isLive;
+    const o = job.opts, wasLive = job.restored && job.info.isLive, text = o.kind === 'subs';
+    if (text) job.workDir = await mkdtemp(path.join(os.tmpdir(), 'ytd-text-'));
     if (wasLive) await rescueRecording(job);
-    if (wasLive || formatsUnknown(job.info) && o.kind === 'video' && o.codec === 'h264' && (o.maxHeight === 0 || o.maxHeight > 1080)) {
+    if (wasLive || text && !o.subTracks || formatsUnknown(job.info) && o.kind === 'video' && o.codec === 'h264' && (o.maxHeight === 0 || o.maxHeight > 1080)) {
         job.detail = L('בודק אילו איכויות זמינות…', 'Checking available qualities…');
         m.changed();
         const res = await m.fetchJSON(job.info.url, { useCookies: cookiesActive(m, job), clientStep: job.fix.extractStep === 1 ? 1 : 0 });
         if (res.obj && res.obj._type !== 'playlist') {
             job.info = videoInfo(res.obj, job.info.url);         // (a stream that ended meanwhile downloads as a regular video)
-            Object.assign(o, { maxH264: job.info.maxH264, videoMax: job.info.maxHeight, subTracks: job.info.subTracks[o.autoSubs === false ? 'own' : 'all'] });
+            job.learn();
         }
     }
+    if (text && o.subTracks && !o.subTracks.length) return fail(m, job, L('אין כתוביות לסרטון הזה', 'This video has no subtitles'));
     const fix = () => job.fix;
     const renameForOther = () => {        // same name, different video → keep both
         job.nameSuffix = ` (${++job.dupCount + 1})`;
@@ -690,9 +749,13 @@ export async function runJob(m, job) {
         }
 
         const failure = job.stalled ? 'network' : r.status === 0 ? null : classify(err, job.lastPP);
+        if (text && !failure) {
+            const problem = await takeText(m, job);
+            return problem ? fail(m, job, problem) : finish(m, job, job.alreadyExisted ? L('הקובץ כבר היה קיים', 'File already existed') : null);
+        }
         // Judge by the file, not only by the exit code: yt-dlp can report an error after the video itself is safely on
         // disk (a subtitle or cover failed), and can report success for a broken file.
-        if (!failure || (job.output && failure !== 'convert')) {
+        if (!text && (!failure || (job.output && failure !== 'convert'))) {
             const { v, got, want } = await validate(m, job, false);
             const again = (max, text) => {
                 if (fix().validationTries >= max) return false;
@@ -802,8 +865,8 @@ export async function runJob(m, job) {
         if (await extractionRemedy(m, job)) continue;
         if ((f === 'botCheck' || f === 'rateLimited') && !cookiesActive(m, job)) {
             job.needsCookies = true;
-            return fail(m, job, L('יוטיוב חוסם כרגע הורדות בלי התחברות. התחבר דרך הדפדפן ונסה שוב.', 'YouTube is blocking downloads without a sign-in right now. Sign in through your browser and retry.'));
+            return fail(m, job, L('יוטיוב חוסם כרגע הורדות בלי התחברות. התחבר דרך הדפדפן ונסה שוב.', 'YouTube is blocking downloads without a sign-in right now. Sign in through your browser and retry.'), true);
         }
-        return fail(m, job, friendlyError(lastError, f));
+        return fail(m, job, friendlyError(lastError, f), true);
     }
 }

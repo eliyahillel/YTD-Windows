@@ -309,6 +309,19 @@ const cases = {
         await get(a, 'other.mp4');
         assert.equal(state(await ended(a)).state, 'done');
     }],
+    "last night's build of yt-dlp, from GitHub, and what failed is tried again": [async () => ({ YTD_NIGHTLY: (await fetch('https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest')).url.split('/').at(-1) }), async (a) => {
+        let fixed = false;
+        pages.set('/changed.mp4', (_n, r) => { if (fixed) return false; r.writeHead(403); r.end(); return true; });
+        await a.act('url', `${site}changed.mp4 ${site}other.mp4`);
+        await a.act('download');
+        let s = await a.until((x) => x.updates.nightly && x.jobs.every((j) => ['done', 'failed'].includes(j.state)), 60_000);
+        assert.equal(s.jobs[0].state, 'failed');
+        fixed = true;
+        const tag = s.updates.nightly.tag;
+        a.act('installNightly').catch(() => {});
+        s = await a.until((x) => !x.updates.nightly && x.jobs.every((j) => j.state === 'done'), 110_000);
+        assert.equal(s.updates.ytVersion, tag);
+    }],
     'an update of YTD: notes, signature, and a forged file': [() => ({ YTD_NOUPDATE: '', YTD_FEED: site + 'update.json', YTD_WHATSNEWURL: site + 'news.json', YTD_UPDATEKEY: publicKey, YTD_WHATSNEWSEEN: '0.9.0' }), async (a) => {
         let s = await a.until((x) => x.updates.appState === 'available' && x.updates.notes.hasPreview, 40_000);
         assert.deepEqual([s.updates.appLatest, s.updates.notes.mode], ['9.9.9', 'updated']);         // this version's own notes come first

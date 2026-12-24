@@ -83,6 +83,12 @@ export function fileSize(bytes) {
     return `${Number(v.toFixed(digits))} ${units[i]}`;
 }
 
+/// "אנגלית" for "en", in the app's language.
+export function languageName(code) {
+    const c = String(code).replace(/-orig$/, '');
+    try { return new Intl.DisplayNames([Lang.hebrew ? 'he' : 'en'], { type: 'language' }).of(c) ?? c; } catch { return c; }
+}
+
 // ---------- links ----------
 
 export function looksLikeURL(s) { return /^https?:\/\//.test(s) && !/[ \n]/.test(s); }
@@ -101,11 +107,29 @@ export function normalizeLink(raw) {
     if (home && !youtubePages.has(home.toLowerCase())) l = `https://www.youtube.com/${home}/videos`;
     return l;
 }
+/// The same video, however its link is written (youtu.be/…, shorts/…, with a time or a list): one key.
+export const videoKey = (l) => { const id = /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|live\/|embed\/|v\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/.exec(l)?.[1]; return id ? 'youtube ' + id : l; };
+/// Every link in a text, in order, each video once. A text with one link gives what `normalizeLink` gives.
+export function linksIn(raw) {
+    // links that were pasted one right after the other, or with only a comma between them
+    const text = String(raw ?? '').replace(/[,;|](?=https?:\/\/)/g, ' ').replace(/([A-Za-z0-9_-])(?=https?:\/\/)/g, '$1 '), seen = new Set();
+    const found = (text.match(/https?:\/\/[^\s<>"']+|(?<!\S)(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/[^\s<>"']+/g) ?? []).map(normalizeLink);
+    return (found.length ? found : [normalizeLink(text)]).filter((l) => l && !seen.has(videoKey(l)) && seen.add(videoKey(l)));
+}
 /// First words of YouTube addresses that aren't a channel's old-style name (youtube.com/SomeChannel).
 const youtubePages = new Set(['watch', 'playlist', 'shorts', 'live', 'feed', 'results', 'embed', 'v', 'e', 'clip', 'hashtag', 'gaming', 'music', 'movies',
     'premium', 'account', 'attribution_link', 'redirect', 'source', 'channel', 'c', 'user', 'post', 'oembed', 'news', 'sports', 'learning', 'podcasts', 'about']);
 /// Links to lists can take minutes to read (a channel with thousands of videos).
 export const isListLink = (u) => /youtube\.com\/(@|channel\/|c\/|user\/|playlist)|\/videos$/.test(u);
+
+// ---------- searching the list ----------
+
+/// Every word of the search is somewhere in the text. Letter case, vowel points and quote marks don't matter.
+export function matchesSearch(query, text) {
+    const plain = (s) => s.toLowerCase().replace(/[\u05BE\u2010-\u2015-]/g, ' ').replace(/[\u0591-\u05C7"'`\u05F3\u05F4\u2018-\u201F]/g, '');
+    const t = plain(text);
+    return plain(query).split(/\s+/).every((w) => t.includes(w));
+}
 
 /// The part of a text that plain ASCII names can carry, with "_" for the rest ("" when nothing is left).
 export const asciiName = (s, max = 60) => String(s ?? '').normalize('NFKD').replace(/[^A-Za-z0-9.()-]+/g, '_').replace(/_{2,}/g, '_').slice(0, max).replace(/^[_.]+|[_.]+$/g, '');

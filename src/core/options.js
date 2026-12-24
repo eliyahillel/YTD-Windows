@@ -1,6 +1,6 @@
 // What to download and how: the choices of the main screen → yt-dlp arguments.
 import { L } from './lang.js';
-import { qualityLabel } from './text.js';
+import { languageName, qualityLabel } from './text.js';
 import { enc, MTIME_FLAG } from './advanced.js';
 
 export const CODECS = ['h264', 'vp9', 'av1'];
@@ -13,14 +13,16 @@ export function codecFamily(vcodec) {
     if (v.startsWith('av01') || v.startsWith('av1')) return 'av1';
     return null;
 }
+export const textTitle = (f) => (f === 'txt' ? L('תמלול (TXT)', 'Transcript (TXT)') : L('כתוביות (SRT)', 'Subtitles (SRT)'));
 export const audioTitle = (f) => (f === 'mp3' ? 'MP3' : L('M4A (מקורי)', 'M4A (original)'));
 
 /// Options of one download. Plain data (saved with unfinished downloads):
-/// kind, maxHeight (0 = best), codec, audioFormat, subs, thumb, infoFile, maxH264 (the highest height this video has
+/// kind ('video', 'audio', or 'subs': only the text), maxHeight (0 = best), codec, audioFormat, textFormat (srt or txt),
+/// audioLang (null: the language the video was made in), subs, thumb, infoFile, maxH264 (the highest height this video has
 /// natively in H.264), videoMax, exactCut (a clip: cut precisely, which re-encodes to H.264), embed, autoSubs
 /// (null/true: also automatic subtitles), subTracks (the video's own Hebrew and English tracks; null = not known), extra (more yt-dlp parameters), ffmpeg (a step after the download).
 export function newOptions(o = {}) {
-    return { kind: 'video', maxHeight: 0, codec: 'h264', audioFormat: 'mp3', subs: false, thumb: false, infoFile: false,
+    return { kind: 'video', maxHeight: 0, codec: 'h264', audioFormat: 'mp3', textFormat: 'srt', audioLang: null, subs: false, thumb: false, infoFile: false,
              maxH264: 100_000, videoMax: null, exactCut: false, embed: true, autoSubs: null, subTracks: null, extra: null, ffmpeg: null, ...o };
 }
 
@@ -83,6 +85,7 @@ export const needsConversion = (o) => o.kind === 'video' && o.codec === 'h264' &
 
 export function optionsSummary(o, isLive = false) {
     const p = [];
+    if (o.kind === 'subs') return [textTitle(o.textFormat), ...(o.subTracks?.length === 1 ? [languageName(o.subTracks[0])] : [])].join(' · ');
     if (o.kind === 'audio') p.push(o.audioFormat.toUpperCase());
     else {
         const t = targetHeight(o);
@@ -91,6 +94,7 @@ export function optionsSummary(o, isLive = false) {
         else if (!needsConversion(o)) p.push(codecTitle[o.codec]);
         else if (!isLive) p.push(L('H.264 (המרה)', 'H.264 (converted)'));
     }
+    if (o.audioLang) p.push(languageName(o.audioLang));
     if (o.subs) p.push(L('כתוביות', 'Subtitles'));
     if (o.thumb) p.push(L('תמונה', 'Thumbnail'));
     if (o.infoFile) p.push(L('תיאור', 'Description'));
@@ -103,10 +107,18 @@ export function optionsSummary(o, isLive = false) {
 /// `mpegts`: how a live stream is written while it is recorded (see `recordsInMpegts` in info.js).
 export function optionArgs(o, { softwareEncode = false, isLive = false, hw = 'cpu', mpegts = true } = {}) {
     let a;
+    if (o.kind === 'subs') {
+        // only the text. An error counts here (no --ignore-errors): there is nothing else to save
+        return ['--skip-download', '--write-subs', '--write-auto-subs', '--sub-langs', (o.subTracks?.length ? o.subTracks.join(',') : 'he,iw,en,en-(?!orig).*') + ',-live_chat', '--convert-subs', 'srt', '--sleep-subtitles', '1'];
+    }
+    // "lang" in the sorting: the language the video was made in comes before the file type, or a dubbed AAC would win
+    // over the original Opus. A language that was picked is asked for by name.
+    const lang = o.audioLang && `[language=${o.audioLang}]`;
+    const video = lang ? `bv+ba${lang}/b${lang}/bv*+ba/b` : 'bv*+ba/b', audio = lang ? `ba${lang}/b${lang}/ba/b` : 'ba/b';
     if (o.kind === 'audio') {
-        a = o.audioFormat === 'mp3' ? ['-f', 'ba/b', '-x', '--audio-format', 'mp3', '--audio-quality', '0']
+        a = o.audioFormat === 'mp3' ? ['-f', audio, '-x', '--audio-format', 'mp3', '--audio-quality', '0']
             // --audio-quality 0: ignored when remuxing existing M4A, prevents low-bitrate AAC when transcoding from Opus
-            : ['-f', 'ba[ext=m4a]/ba/b', '-x', '--audio-format', 'm4a', '--audio-quality', '0'];
+            : ['-f', audio, '-S', 'lang,acodec:m4a', '-x', '--audio-format', 'm4a', '--audio-quality', '0'];
     } else {
         // "hdr:SDR" first: an HDR stream converted or opened without tone mapping looks washed out
         const res = o.maxHeight === 0 ? 'res' : `res:${o.maxHeight}`;
@@ -115,22 +127,22 @@ export function optionArgs(o, { softwareEncode = false, isLive = false, hw = 'cp
         const box = isLive ? 'mkv' : 'mp4';
         if (isLive && needsConversion(o)) {
             // a recording is never converted: that would start when it is stopped and could take as long as the stream
-            a = ['-f', 'bv*+ba/b', '-S', `hdr:SDR,${res},vcodec:h264,acodec:m4a`, '--merge-output-format', box];
+            a = ['-f', video, '-S', `hdr:SDR,${res},vcodec:h264,lang,acodec:m4a`, '--merge-output-format', box];
         } else if (o.codec === 'h264' && !needsConversion(o)) {
-            a = ['-f', 'bv*+ba/b', '-S', `hdr:SDR,vcodec:h264,${res},acodec:m4a`, '--merge-output-format', box];
+            a = ['-f', video, '-S', `hdr:SDR,vcodec:h264,${res},lang,acodec:m4a`, '--merge-output-format', box];
         } else if (o.codec === 'h264' && o.exactCut) {
             // exact clips are already re-encoded to H.264 at the cut: no --recode-video, or it would be encoded twice
-            a = ['-f', 'bv*+ba/b', '-S', `hdr:SDR,${convRes}`, '--merge-output-format', 'mp4'];
+            a = ['-f', video, '-S', `hdr:SDR,${convRes},lang`, '--merge-output-format', 'mp4'];
         } else if (o.codec === 'h264') {
             // yt-dlp converts only when the file type changes, so the picture and sound are first joined in another type
             const to = convertedTo(o), first = to === 'mkv' ? 'mp4' : 'mkv', e = softwareEncode ? '-c:v libx264 -crf 17 -preset medium' : enc('h264', hw).join(' ');
-            a = ['-f', 'bv*+ba/b', '-S', `hdr:SDR,${convRes}`, '--merge-output-format', first, '--recode-video', to,
+            a = ['-f', video, '-S', `hdr:SDR,${convRes},lang`, '--merge-output-format', first, '--recode-video', to,
                  // a site's single ready-made file isn't joined, so it is moved to that type first
                  '--use-postprocessor', `FFmpegVideoRemuxer:preferedformat=${first}`,
                  '--postprocessor-args', `VideoConvertor:${e} -pix_fmt yuv420p -c:a aac -b:a 320k`];
         } else {
             // Resolution first, then the chosen codec (falls back to the next best if the video lacks it)
-            a = ['-f', 'bv*+ba/b', '-S', `hdr:SDR,${res},vcodec:${sortName[o.codec]},acodec:m4a`, '--merge-output-format', box];
+            a = ['-f', video, '-S', `hdr:SDR,${res},vcodec:${sortName[o.codec]},lang,acodec:m4a`, '--merge-output-format', box];
         }
         // one stream with picture and sound isn't merged, so the container is also set by remuxing
         // Both ways of writing survive being cut off in the middle; MPEG-TS can't hold VP9 or AV1 (the picture would be lost)
@@ -145,4 +157,14 @@ export function optionArgs(o, { softwareEncode = false, isLive = false, hw = 'cp
     if (o.thumb) a.push('--write-thumbnail', '--convert-thumbnails', 'jpg');
     if (o.embed) a.push('--embed-metadata', '--embed-thumbnail', '--convert-thumbnails', 'jpg');
     return a;
+}
+
+/// From the advanced parameters, only those about the connection: the rest is about a picture and a sound that a download
+/// of the text alone doesn't have.
+export function networkArgs(extra) {
+    const alone = ['-4', '-6', '--force-ipv4', '--force-ipv6', '--no-check-certificates', '--legacy-server-connect'];
+    const valued = ['-r', '--limit-rate', '--proxy', '--geo-verification-proxy', '--xff', '--extractor-args', '--socket-timeout', '--retries', '--referer', '--add-headers', '--add-header',
+                    '--user-agent', '--impersonate', '--source-address', '--sleep-requests', '-u', '--username', '-p', '--password', '--video-password'];
+    const ex = extra ?? [];
+    return ex.filter((a, i) => alone.includes(a) || valued.includes(a) || valued.includes(ex[i - 1]) || valued.some((f) => f.startsWith('--') && a.startsWith(f + '=')));
 }

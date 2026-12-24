@@ -52,7 +52,7 @@ const server = createServer((q, r) => {
     const u = new URL(q.url, 'http://x'), name = path.basename(u.pathname), n = (hits.get(u.pathname) ?? 0) + 1;
     hits.set(u.pathname, n);
     if (pages.get(u.pathname)?.(n, r, q)) return;
-    const as = ['flaky.mp4', 'slow.mp4', 'stall.mp4', 'busy.mp4', 'down.mp4'].includes(name) ? 'movie.mp4' : u.pathname.startsWith('/livevp9/') ? 'livevp9/' + name : name.startsWith('live') ? 'live/' + name : u.pathname.startsWith('/vp9/') ? 'vp9/' + name : name, f = F(as);
+    const as = ['flaky.mp4', 'slow.mp4', 'stall.mp4', 'busy.mp4', 'down.mp4', 'changed.mp4'].includes(name) ? 'movie.mp4' : u.pathname.startsWith('/livevp9/') ? 'livevp9/' + name : name.startsWith('live') ? 'live/' + name : u.pathname.startsWith('/vp9/') ? 'vp9/' + name : name, f = F(as);
     if (!existsSync(f)) { r.writeHead(404); return r.end(); }
     const data = readFileSync(f), m = /bytes=(\d+)-(\d*)/.exec(q.headers.range ?? ''), from = m ? +m[1] : 0, to = m?.[2] ? Math.min(+m[2], data.length - 1) : data.length - 1;
     r.writeHead(m ? 206 : 200, { 'content-type': types[path.extname(name)] ?? 'video/mp4', 'accept-ranges': 'bytes', 'content-length': to - from + 1, ...(m && { 'content-range': `bytes ${from}-${to}/${data.length}` }) });
@@ -87,7 +87,7 @@ export async function runCases(cases, abreast = process.env.CI ? 3 : 4) {
         for (let n; (n = todo.shift());) {
             const t = Date.now(), [env, test] = Array.isArray(cases[n]) ? cases[n] : [{}, cases[n]];
             let a;
-            try { a = await launch({ YTD_LANG: 'en', ...(typeof env === 'function' ? env() : env) }); await test(a); console.log(`✔ ${n} (${((Date.now() - t) / 1000).toFixed(0)}s)`); } catch (e) { bad++; console.log(`✖ ${n}\n  ${String(e.stack ?? e).split('\n').slice(0, 80).join('\n  ')}`); }
+            try { a = await launch({ YTD_LANG: 'en', ...(typeof env === 'function' ? await env() : env) }); await test(a); console.log(`✔ ${n} (${((Date.now() - t) / 1000).toFixed(0)}s)`); } catch (e) { bad++; console.log(`✖ ${n}\n  ${String(e.stack ?? e).split('\n').slice(0, 80).join('\n  ')}`); }
             finally { await a?.quit().catch(() => {}); if (a) try { rmSync(a.data, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch (e) { console.log(`  (couldn't clean up after "${n}": ${e.message})`); } }
         }
     }));

@@ -5,9 +5,9 @@ const stamp = (t) => {
     return `${p(Math.floor(ms / 3600e3))}:${p(Math.floor(ms / 60e3) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
 };
 
-/// `text`: an SRT file; `from`, `to` (null = the end): the clip, in seconds. Cues are found by their timing line, since
-/// YouTube's automatic subtitles have blank-looking lines inside a cue.
-export function cutSrt(text, from, to) {
+/// An SRT file's cues: { a, b, lines }. They are found by their timing line, since YouTube's automatic subtitles have
+/// blank-looking lines inside a cue.
+function readCues(text) {
     const cues = [];
     let cur = null;
     for (const line of text.replace(/^\uFEFF/, '').replace(/\r/g, '').split('\n')) {
@@ -19,8 +19,39 @@ export function cutSrt(text, from, to) {
             if (cur) cues.push(cur);
         } else if (line.trim()) cur?.lines.push(line);           // an empty line inside a cue would end it early in some players
     }
+    return cues;
+}
+
+/// `text`: an SRT file; `from`, `to` (null = the end): the clip, in seconds.
+export function cutSrt(text, from, to) {
     const end = to ?? Infinity;
-    return cues.filter((c) => c.b > from + 0.001 && c.a < end).map((c, i) => {
+    return readCues(text).filter((c) => c.b > from + 0.001 && c.a < end).map((c, i) => {
         return `${i + 1}\n${stamp(c.a - from)} --> ${stamp(Math.min(c.b, end) - from)}\n${c.lines.join('\n')}\n`;
     }).join('\n');
+}
+
+const entities = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ', lrm: '', rlm: '' };
+/// One line as people read it: no formatting tags, "[music]" or notes of a song.
+const spoken = (l) => l.replace(/<[^>]*>|\{\\[^}]*\}/g, '').replace(/&(amp|lt|gt|quot|#39|nbsp|lrm|rlm);/g, (_, e) => entities[e])
+    .replace(/\[[^\]]*\]|[♪♫]/g, ' ').replace(/^\s*\([^)]*\)\s*$/, '').replace(/\s+/g, ' ').trim();
+
+/// Subtitles as running text: no times, no line that YouTube's rolling captions show twice, a paragraph where the speaker
+/// pauses or a long one ends a sentence, a new line where the speaker changes. null = nobody speaks.
+export function transcript(srt) {
+    const paragraphs = [];
+    let cur = '', prev = null;
+    const close = () => { const p = cur.split('\n').map((x) => x.trim()).filter(Boolean).join('\n'); if (p) paragraphs.push(p); cur = ''; };
+    for (const c of readCues(srt)) {
+        const lines = c.lines.map(spoken).filter(Boolean);
+        if (!lines.length) continue;
+        const fresh = prev && c.a <= prev.b + 0.1 ? lines.filter((l) => !prev.lines.includes(l)) : lines;
+        if (prev && c.a - prev.b >= 3) close();
+        for (const l of fresh) {
+            if (cur.length >= 900 || (cur.length >= 400 && /[.!?…׃]["'”״)]*$/.test(cur))) close();
+            cur += (/^[-–—]\s/.test(l) ? '\n' : ' ') + l.replace(/\s*>{2,}\s*/g, '\n');
+        }
+        prev = { b: Math.max(prev?.b ?? 0, c.b), lines };
+    }
+    close();
+    return paragraphs.length ? paragraphs.join('\n\n') + '\n' : null;
 }

@@ -22,6 +22,7 @@ import { toolsFree } from './leftovers.js';
 import { killChildren, runProcess } from './run.js';
 import { Tools } from './tools.js';
 
+const STABLE = 'yt-dlp/yt-dlp', NIGHTLY = 'yt-dlp/yt-dlp-nightly-builds';
 export const APP_REPO = 'eliyahillel/YTD-Windows';
 export const APP_ID = 'com.eliyahillel.ytd.windows';
 const PUBLIC_KEY = (isTest && env.YTD_UPDATEKEY) || readFileSync(new URL('../../UPDATE_PUBLIC_KEY', import.meta.url), 'utf8').trim();
@@ -54,10 +55,12 @@ export class Updates {
     unfinished = null;               // the version an earlier update started to install and didn't
     version = '';                    // yt-dlp's
     updating = false;
+    nightly = null;                  // a development build that may already have the fix: { tag, state: offered · installing · failed }
     notes = { mode: null, version: null, open: false, all: false, entries: [], preview: [], previewAll: [] };
     #task = null;
     #lastForced = 0;
     #lastFailureCheck = 0;
+    #lastNightlyCheck = 0;
     #feed = null;
 
     constructor(m, appVersion) {
@@ -83,12 +86,12 @@ export class Updates {
     }
 
     /// The latest release's tag, read from where GitHub redirects (no API quota).
-    async #latestYtdlp() {
+    async #latestYtdlp(repo = STABLE) {
         try {
-            const r = await this.m.host.fetch('https://github.com/yt-dlp/yt-dlp/releases/latest', { signal: AbortSignal.timeout(10_000) });
+            const r = await this.m.host.fetch(`https://github.com/${repo}/releases/latest`, { signal: AbortSignal.timeout(10_000) });
             const tag = /\/releases\/tag\/([^/?#]+)/.exec(r.url)?.[1];
             if (r.ok && tag) return tag;
-            const a = await this.m.host.fetch('https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest', { signal: AbortSignal.timeout(10_000) });
+            const a = await this.m.host.fetch(`https://api.github.com/repos/${repo}/releases/latest`, { signal: AbortSignal.timeout(10_000) });
             return a.ok ? ((await a.json()).tag_name ?? null) : null;
         } catch { return null; }
     }
@@ -140,8 +143,34 @@ export class Updates {
         this.#lastForced = Date.now();
         await this.update();
     }
-    /// After a failed download: is there a newer yt-dlp? At most once every ten minutes.
-    async afterFailure() {
+    /// After a failed download: is there a newer yt-dlp? `outdated`: it failed because yt-dlp couldn't read the site.
+    async afterFailure(outdated = false) {
+        await this.#newerRelease();
+        if (outdated) await this.#offerNightly();
+    }
+    /// YouTube changes, yt-dlp fixes it within a day or two, and a release comes later: until then the fix is only in the
+    /// builds made every night. Offered, never taken without asking.
+    async #offerNightly() {
+        if ((env.YTD_NOUPDATE && !env.YTD_NIGHTLY) || this.nightly || this.ytState === 'updating' || Date.now() - this.#lastNightlyCheck < 600e3) return;
+        this.#lastNightlyCheck = Date.now();
+        const tag = env.YTD_NIGHTLY || await this.#latestYtdlp(NIGHTLY), have = await this.#installed();
+        if (tag && have && isNewer(tag, have)) this.#set({ nightly: { tag, state: 'offered' } });
+    }
+    /// The button on the offer: takes the build, then tries again what failed for this reason.
+    async installNightly() {
+        const n = this.nightly;
+        if (!n || n.state === 'installing') return;
+        this.#set({ nightly: { ...n, state: 'installing' } });
+        try {
+            await this.#download(n.tag, NIGHTLY);
+            this.#set({ version: await this.#installed(), nightly: null, ytState: 'idle' });
+            this.m.checkTools();
+            this.m.retryOutdated();
+        } catch (e) { console.error('nightly yt-dlp:', e.message); this.#set({ nightly: { ...n, state: 'failed' } }); }
+    }
+    closeNightly() { this.#set({ nightly: null }); }
+    /// At most once every ten minutes.
+    async #newerRelease() {
         if (env.YTD_NOUPDATE || ['checking', 'updating'].includes(this.ytState) || Date.now() - this.#lastFailureCheck < 600e3) return;
         this.#lastFailureCheck = Date.now();
         const latest = await this.#latestYtdlp(), have = await this.#installed();
@@ -150,9 +179,9 @@ export class Updates {
         if (this.m.s.autoUpdate) await this.installYtdlp();
     }
 
-    async #download(tag) {
+    async #download(tag, repo = STABLE) {
         const name = isWin ? 'yt-dlp_win.zip' : 'yt-dlp_macos.zip', exe = isWin ? 'yt-dlp.exe' : 'yt-dlp_macos';
-        const url = `https://github.com/yt-dlp/yt-dlp/releases/download/${encodeURIComponent(tag)}/`;
+        const url = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/`;
         const get = async (f) => { const r = await this.m.host.fetch(url + f, { signal: AbortSignal.timeout(600e3) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return Buffer.from(await r.arrayBuffer()); };
         const want = (await get('SHA2-256SUMS')).toString().split('\n').find((l) => l.trim().endsWith(' ' + name))?.trim().split(/\s+/)[0].toLowerCase();
         const zip = await get(name);
@@ -297,7 +326,7 @@ export class Updates {
     }
     view() {
         const n = this.notes, all = n.mode === 'preview' ? n.previewAll : notesBetween(this.bundled, null, this.appVersion);
-        return { ytState: this.ytState, ytLatest: this.ytLatest, ytVersion: this.version, updating: this.updating,
+        return { ytState: this.ytState, ytLatest: this.ytLatest, ytVersion: this.version, updating: this.updating, nightly: this.nightly,
                  appState: this.appState, appLatest: this.appLatest, appError: this.appError, appProgress: this.appProgress, appVersion: this.appVersion,
                  notes: { mode: n.mode, version: n.version, open: n.open, all: n.all, shown: n.all ? all : n.entries,
                           hasEarlier: all.length > n.entries.length, hasPreview: n.preview.length > 0 }, bundledNotes: this.bundled };
