@@ -40,20 +40,7 @@ jobs:
           .\scripts\check-spelling.ps1 -Name 'nothing running'
           .\scripts\check-spelling.ps1 -Name 'YTD' -Exe $exe
           .\scripts\check-spelling.ps1 -Name 'YTD in Hebrew' -Exe $exe -Arguments '--lang=he'
-          Set-Content $T\he.js "const {app,BrowserWindow,session}=require('electron');app.whenReady().then(()=>{require('fs').writeFileSync('$($T.Replace('\','/'))/langs.txt',session.defaultSession.availableSpellCheckerLanguages.join(' ')+' | '+session.defaultSession.getSpellCheckerLanguages());try{session.defaultSession.setSpellCheckerLanguages(['he'])}catch(e){};new BrowserWindow().loadURL('data:text/html,<textarea autofocus>shalom</textarea>')})"
-          .\scripts\check-spelling.ps1 -Name 'Electron, spelling in Hebrew on' -Exe $e -Arguments "$T\he.js"
-          Get-Content $T\langs.txt
-          "##### Windows's own spelling, asked directly for each language"
-          Add-Type -TypeDefinition @'
-          using System; using System.Runtime.InteropServices;
-          [ComImport, Guid("8E018A9D-2415-4677-BF08-794EA61F94BB"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IFactory { [return: MarshalAs(UnmanagedType.IUnknown)] object Langs(); [PreserveSig] int IsSupported([MarshalAs(UnmanagedType.LPWStr)] string l, out int v); [PreserveSig] int Create([MarshalAs(UnmanagedType.LPWStr)] string l, [MarshalAs(UnmanagedType.IUnknown)] out object c); }
-          public static class Sp { public static string Try(string l) { var f = (IFactory)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("7AB36653-1796-484B-BDFA-E74F1DB7C1DC"))); int v; f.IsSupported(l, out v); object c = null; int hr = v != 0 ? f.Create(l, out c) : -1; return l + " supported=" + v + " create=" + hr; } }
-          '@
-          [Sp]::Try('en-US'); [Sp]::Try('he-IL'); [Sp]::Try('he')
-          Set-Content $T\com.ps1 'Start-Sleep 60'
-          .\scripts\check-spelling.ps1 -Name 'Electron, one window without a text field' -Exe $e -Arguments "$T\plain.js"
-          .\scripts\check-spelling.ps1 -Name 'Electron without a window' -Exe $e -Arguments "$T\none.js"
-          .\scripts\check-spelling.ps1 -Name 'Electron, spelling languages empty' -Exe $e -Arguments "$T\off.js"
-          .\scripts\check-spelling.ps1 -Name 'Notepad' -Exe "$env:windir\System32\notepad.exe"
+          .\scripts\check-spelling.ps1 -Name 'YTD once more' -Exe $exe
+          .\scripts\check-spelling.ps1 -Name 'Electron, one window' -Exe $e -Arguments "$T\plain.js"
           "##### what an ordinary run left in the temporary folder"
           Get-ChildItem $env:TEMP | Where-Object Name -match 'ytd|yt-dlp' | Out-String

@@ -22,10 +22,9 @@ if (isWin) app.setAppUserModelId('com.eliyahillel.ytd.windows');
 const background = process.argv.includes('--background');        // started by the DaVinci panel: stay out of the way
 const linkIn = (argv) => argv.slice(1).find(looksLikeURL);
 if (isTest && !isWin) app.setActivationPolicy('accessory');        // test runs never take the focus or a place in the Dock
-// Portable: Windows's spelling and its cache of compiled shaders keep files on drive C, so neither is used.
+// Portable: Windows keeps its cache of compiled shaders on drive C, so it isn't used.
 if (isWin && (isTest || portableRoot)) app.disableHardwareAcceleration();
-const without = [...(isTest && isWin ? ['CalculateNativeWinOcclusion'] : []), ...(portableRoot ? ['WinUseBrowserSpellChecker'] : [])];      // (the first: so covered test windows can be photographed)
-if (without.length) app.commandLine.appendSwitch('disable-features', without.join(','));
+if (isTest && isWin) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');      // so covered test windows can be photographed
 if (!isTest && !app.requestSingleInstanceLock()) app.exit(0);
 
 const ui = path.join(import.meta.dirname, '..', 'ui');
@@ -302,7 +301,9 @@ app.on('will-quit', () => {
 app.whenReady().then(() => {
     // no menu bar on Windows; a Mac (development) needs one for copy and paste to work
     Menu.setApplicationMenu(isWin ? null : Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]));
-    if (portableRoot) session.defaultSession.setSpellCheckerEnabled(false);
+    // YTD doesn't check spelling, but Electron still opens Windows's spelling with the first window, and Windows then writes the
+    // user's own word lists anew (%APPDATA%\\Microsoft\\Spelling). Only an empty list of languages keeps it away.
+    if (isWin) { session.defaultSession.setSpellCheckerLanguages([]); session.defaultSession.setSpellCheckerEnabled(false); }
     m = new Model(host, { appVersion: app.getVersion(), onChange: pushSoon });
     if (!m.s.soundName) m.s.soundName = defaultSound();
     nativeTheme.themeSource = m.s.appearance;
