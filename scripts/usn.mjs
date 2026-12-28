@@ -15,7 +15,7 @@ if (what === 'start') {
     if (h < 0) throw new Error('unexpected journal: ' + t.slice(0, 12).join(' | '));
     const split = (l) => [...l.matchAll(/("([^"]|"")*"|[^,]*)(,|$)/g)].map((m) => m[1].replace(/^"|"$/g, ''));
     const head = split(t[h]), col = (n) => head.findIndex((c) => c.toLowerCase() === n), N = col('file name'), R = col('reason'), P = col('parent file id'), dirs = new Map(), seen = new Map();
-    const dir = (id) => { if (!dirs.has(id)) dirs.set(id, /is\s+(.*)$/m.exec(fs('file', 'queryFileNameById', 'C:\\', '0x' + id.replace(/^0x/, '').slice(-16)))?.[1]?.trim().replace(/^\\\\\?\\/, '') ?? `(folder gone ${id.slice(-8)})`); return dirs.get(id); };
+    const dir = (id) => { if (!dirs.has(id)) dirs.set(id, /(\\\\\?\\C:.*)$/m.exec(fs('file', 'queryFileNameById', 'C:\\', '0x' + id.replace(/^0x/, '').slice(-16)))?.[1]?.trim().replace(/^\\\\\?\\/, '') ?? `(folder gone ${id.slice(-8)})`); return dirs.get(id); };
     for (const l of t.slice(h + 1)) {
         const c = split(l);
         if (!c[P] || !/create|extend|overwrite|rename: new/i.test(c[R])) continue;

@@ -18,6 +18,8 @@ jobs:
       - run: npm run vendor
       - run: npm run dist && node scripts/kit-onefolder.mjs && move dist\kit-onefolder "D:\YTD-Test"
         env: { YTD_FAST: '1' }
+      - uses: actions/upload-artifact@v7
+        with: { name: kit-onefolder, path: 'D:\YTD-Test', retention-days: 3 }
       - name: Refuses on drive C
         run: |
           mkdir C:\refuse && copy D:\YTD-Test\run.cmd C:\refuse\run.cmd
@@ -32,6 +34,24 @@ jobs:
           exit /b 0
       - name: Nothing running
         run: node scripts/usn.mjs start D:\u0 && ping -n 150 127.0.0.1 >nul && node scripts/usn.mjs show D:\u0 "idle" > D:\idle.txt & type D:\idle.txt
+      - name: YTD itself
+        if: ${{ !cancelled() }}
+        run: |
+          reg export HKCU D:\r0.reg /y >nul
+          node scripts/usn.mjs start D:\u3
+          start "" /b cmd /c D:\YTD-Test\ytd.cmd
+          ping -n 40 127.0.0.1 >nul
+          tasklist /FI "IMAGENAME eq YTD.exe"
+          taskkill /IM YTD.exe
+          ping -n 10 127.0.0.1 >nul
+          taskkill /F /IM YTD.exe
+          node scripts/usn.mjs show D:\u3 "ytd.cmd" > D:\ytd.txt
+          type D:\ytd.txt
+          reg export HKCU D:\r1.reg /y >nul
+          echo ##### registry: ytd.cmd
+          node scripts/regdiff.mjs D:\r0.reg D:\r1.reg
+          dir /s /b D:\YTD-Test\data\ytd | findstr /v session
+          exit /b 0
       - name: The first look
         run: |
           node scripts/usn.mjs start D:\u1
@@ -48,18 +68,7 @@ jobs:
           set R=%errorlevel%
           node scripts/usn.mjs show D:\u2 "run.cmd" > D:\all.txt
           type D:\all.txt
+          reg export HKCU D:\r2.reg /y >nul
+          echo ##### registry: run.cmd
+          node scripts/regdiff.mjs D:\r1.reg D:\r2.reg
           exit /b %R%
-      - name: YTD itself
-        if: ${{ !cancelled() }}
-        run: |
-          node scripts/usn.mjs start D:\u3
-          start "" /b cmd /c D:\YTD-Test\ytd.cmd
-          ping -n 40 127.0.0.1 >nul
-          tasklist /FI "IMAGENAME eq YTD.exe"
-          taskkill /IM YTD.exe
-          ping -n 10 127.0.0.1 >nul
-          taskkill /F /IM YTD.exe
-          node scripts/usn.mjs show D:\u3 "ytd.cmd" > D:\ytd.txt
-          type D:\ytd.txt
-          dir /s /b D:\YTD-Test\data\ytd | findstr /v session
-          exit /b 0

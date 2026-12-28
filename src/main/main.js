@@ -1,5 +1,5 @@
 // The Electron side: windows, dialogs, notifications, the taskbar button, and the way in and out of the app.
-import { app, BrowserWindow, Menu, Notification, Tray, clipboard, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, net, powerSaveBlocker, screen, shell } from 'electron';
+import { app, BrowserWindow, Menu, Notification, Tray, clipboard, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, net, powerSaveBlocker, screen, session, shell } from 'electron';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -299,6 +299,7 @@ app.on('will-quit', () => {
 app.whenReady().then(() => {
     // no menu bar on Windows; a Mac (development) needs one for copy and paste to work
     Menu.setApplicationMenu(isWin ? null : Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]));
+    if (env.YTD_ONEFOLDER) session.defaultSession.setSpellCheckerEnabled(false);      // Windows's spelling keeps files on drive C
     m = new Model(host, { appVersion: app.getVersion(), onChange: pushSoon });
     if (!m.s.soundName) m.s.soundName = defaultSound();
     nativeTheme.themeSource = m.s.appearance;
