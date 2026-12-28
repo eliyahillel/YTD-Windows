@@ -366,6 +366,10 @@ const cases = {
         writeFileSync(path.join(d, 'settings.json'), JSON.stringify({ language: 'en', updating: '9.9.9' }));
         assert.match((await again('update.json', 'installFailed', d)).updates.appError, /didn't finish/);
         assert.equal(JSON.parse(readFileSync(path.join(d, 'settings.json'), 'utf8')).updating, null);
+        const left = F('temp', 'YTD-update');                        // the installer of an update that is over
+        mkdirSync(left, { recursive: true }); writeFileSync(path.join(left, 'YTD-Setup-1.0.0.exe'), 'x');
+        const e = await launch({ YTD_LANG: 'en', TEMP: F('temp'), TMP: F('temp'), TMPDIR: F('temp') });
+        try { await e.until((x) => x.updates.ytVersion, 40_000); assert.ok(!existsSync(left), 'the old installer is gone'); } finally { await e.quit(); }
     }],
     'the panel into a DaVinci folder': [() => {
         const lib = F('resolve', 'Developer', 'Workflow Integrations', 'Examples', 'SamplePromisePlugin');

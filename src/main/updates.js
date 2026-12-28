@@ -27,6 +27,7 @@ export const APP_REPO = 'eliyahillel/YTD-Windows';
 export const APP_ID = 'com.eliyahillel.ytd.windows';
 const PUBLIC_KEY = (isTest && env.YTD_UPDATEKEY) || readFileSync(new URL('../../UPDATE_PUBLIC_KEY', import.meta.url), 'utf8').trim();
 const FEED = env.YTD_FEED || `https://github.com/${APP_REPO}/releases/latest/download/update.json`;
+const installerDir = () => path.join(os.tmpdir(), 'YTD-update');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /// Is `sig` (base64) the owner's Ed25519 signature of these bytes?
@@ -74,6 +75,8 @@ export class Updates {
     async launch() {
         const tried = this.m.s.updating;
         if (tried) { this.unfinished = isNewer(tried, this.appVersion) ? tried : null; this.m.save('updating', null); }
+        // the installer of the last update, 200 MB (still in use right after it: then the next start removes it)
+        await rm(installerDir(), { recursive: true, force: true }).catch(() => {});
         await this.#dropOld();
         this.#set({ version: await this.#installed() });
         if (!this.m.s.autoUpdate || env.YTD_NOUPDATE) return;
@@ -249,7 +252,7 @@ export class Updates {
         if (portableRoot && !isTest) return this.m.actions.downloadPage();          // the installer writes to drive C
         this.#set({ appState: 'installing', appError: null, appProgress: 0 });
         try {
-            const dir = path.join(os.tmpdir(), 'YTD-update'), file = path.join(dir, `YTD-Setup-${f.version}.exe`);
+            const dir = installerDir(), file = path.join(dir, `YTD-Setup-${f.version}.exe`);
             await rm(dir, { recursive: true, force: true, maxRetries: 3 });
             await mkdir(dir, { recursive: true });
             // a connection that goes silent must not leave the update waiting for ever
