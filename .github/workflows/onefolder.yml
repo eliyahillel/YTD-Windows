@@ -1,0 +1,65 @@
+# Does the one-folder kit (scripts/kit-onefolder.mjs) leave drive C alone? Everything written there is read from Windows's
+# own journal, next to the same time with nothing running.
+name: One folder
+on: { workflow_dispatch: {} }
+permissions: { contents: read }
+jobs:
+  onefolder:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults: { run: { shell: cmd } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - uses: actions/cache@v6
+        with: { path: vendor, key: "vendor-${{ hashFiles('scripts/vendor.mjs') }}" }
+      - run: npm run vendor
+      - run: npm run dist && node scripts/kit-onefolder.mjs && move dist\kit-onefolder "D:\YTD-Test"
+        env: { YTD_FAST: '1' }
+      - name: Refuses on drive C
+        run: |
+          mkdir C:\refuse && copy D:\YTD-Test\run.cmd C:\refuse\run.cmd
+          call C:\refuse\run.cmd
+          if not errorlevel 2 exit /b 1
+          if exist C:\refuse\data exit /b 1
+          mkdir D:\linked C:\behind
+          xcopy /E /I /Q D:\YTD-Test D:\linked >nul
+          mklink /J D:\linked\data C:\behind
+          call D:\linked\run.cmd
+          if not errorlevel 2 exit /b 1
+          exit /b 0
+      - name: Nothing running
+        run: node scripts/usn.mjs start D:\u0 && ping -n 150 127.0.0.1 >nul && node scripts/usn.mjs show D:\u0 "idle" > D:\idle.txt & type D:\idle.txt
+      - name: The first look
+        run: |
+          node scripts/usn.mjs start D:\u1
+          call D:\YTD-Test\run.cmd computer
+          set R=%errorlevel%
+          node scripts/usn.mjs show D:\u1 "run.cmd computer" > D:\computer.txt
+          type D:\computer.txt
+          exit /b %R%
+      - name: Everything
+        if: ${{ !cancelled() }}
+        run: |
+          node scripts/usn.mjs start D:\u2
+          call D:\YTD-Test\run.cmd
+          set R=%errorlevel%
+          node scripts/usn.mjs show D:\u2 "run.cmd" > D:\all.txt
+          type D:\all.txt
+          exit /b %R%
+      - name: YTD itself
+        if: ${{ !cancelled() }}
+        run: |
+          node scripts/usn.mjs start D:\u3
+          start "" /b cmd /c D:\YTD-Test\ytd.cmd
+          ping -n 40 127.0.0.1 >nul
+          tasklist /FI "IMAGENAME eq YTD.exe"
+          taskkill /IM YTD.exe
+          ping -n 10 127.0.0.1 >nul
+          taskkill /F /IM YTD.exe
+          node scripts/usn.mjs show D:\u3 "ytd.cmd" > D:\ytd.txt
+          type D:\ytd.txt
+          dir /s /b D:\YTD-Test\data\ytd | findstr /v session
+          exit /b 0

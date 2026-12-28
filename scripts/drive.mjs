@@ -16,7 +16,9 @@ export async function launch(env = {}, exe = process.env.YTD_EXE || null) {
     const data = env.YTD_DATA ?? mkdtempSync(path.join(os.tmpdir(), 'ytd בדיקה '));        // like a user with a Hebrew name
     const server = createServer(), wire = new Promise((r) => server.once('connection', r));
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
-    const p = spawn(exe ?? electron, exe ? [] : [path.resolve(import.meta.dirname, '..')], { stdio: ['ignore', 'ignore', 'pipe'],
+    // in the one-folder kit: no shader cache, which Windows keeps on drive C whatever it is told
+    const quiet = process.env.YTD_ONEFOLDER ? ['--disable-gpu', '--disable-gpu-shader-disk-cache'] : [];
+    const p = spawn(exe ?? electron, exe ? quiet : [path.resolve(import.meta.dirname, '..')], { stdio: ['ignore', 'ignore', 'pipe'],
         env: { ...process.env, YTD_TEST: '1', YTD_DATA: data, YTD_TESTPORT: String(server.address().port), YTD_NOUPDATE: '1', YTD_OUT: path.join(data, 'out'), ...env } });
     const errors = [], waiting = new Map(), failed = [];
     let last = 0;

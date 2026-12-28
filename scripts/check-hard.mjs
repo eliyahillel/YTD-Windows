@@ -392,4 +392,5 @@ const cases = {
         assert.ok(!existsSync(dir) && !(await a.state()).plugin.installed);
     }],
 };
+if (process.env.YTD_ONEFOLDER) delete cases['a crash in the middle of a live recording'];        // its clean-up uses PowerShell, which writes to drive C
 await runCases(cases);
