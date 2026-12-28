@@ -4,7 +4,8 @@ on: { workflow_dispatch: {} }
 permissions: { contents: read }
 jobs:
   spelling:
-    runs-on: windows-2025
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-11-arm] } }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults: { run: { shell: powershell } }
     steps:
@@ -15,6 +16,7 @@ jobs:
       - uses: actions/cache@v6
         with: { path: vendor, key: "vendor-${{ hashFiles('scripts/vendor.mjs') }}" }
       - run: npm run vendor
+      - run: node node_modules/electron/install.js
       - run: npm run dist
         env: { YTD_FAST: '1' }
       - name: Hebrew for Windows and its spelling
@@ -24,23 +26,34 @@ jobs:
           Install-Language he-IL | Out-String
           Get-WindowsCapability -Online | Where-Object Name -like '*he-IL*' | Out-String
           Set-WinUserLanguageList he-IL,en-US -Force
-          $s = New-Object -ComObject Shell.Application
+          Get-WinUserLanguageList | Out-String
+          Get-InstalledLanguage | Out-String
       - name: Compare
         run: |
-          mkdir D:\t | Out-Null
+          $T = "$env:RUNNER_TEMP\t"; mkdir $T | Out-Null
+          $ErrorActionPreference = 'Continue'
           $exe = "$pwd\dist\win-unpacked\YTD.exe"
           $e = "$pwd\node_modules\electron\dist\electron.exe"
-          Set-Content D:\t\plain.js "const {app,BrowserWindow}=require('electron');app.whenReady().then(()=>{new BrowserWindow({webPreferences:{spellcheck:false}}).loadURL('data:text/html,<p>no field')})"
-          Set-Content D:\t\none.js "const {app}=require('electron');app.whenReady().then(()=>setInterval(()=>{},1000))"
-          Set-Content D:\t\off.js "const {app,BrowserWindow,session}=require('electron');app.whenReady().then(()=>{session.defaultSession.setSpellCheckerLanguages([]);session.defaultSession.setSpellCheckerEnabled(false);new BrowserWindow({webPreferences:{spellcheck:false}}).loadURL('data:text/html,<p>no field')})"
+          Set-Content $T\plain.js "const {app,BrowserWindow}=require('electron');app.whenReady().then(()=>{new BrowserWindow({webPreferences:{spellcheck:false}}).loadURL('data:text/html,<p>no field')})"
+          Set-Content $T\none.js "const {app}=require('electron');app.whenReady().then(()=>setInterval(()=>{},1000))"
+          Set-Content $T\off.js "const {app,BrowserWindow,session}=require('electron');app.whenReady().then(()=>{session.defaultSession.setSpellCheckerLanguages([]);session.defaultSession.setSpellCheckerEnabled(false);new BrowserWindow({webPreferences:{spellcheck:false}}).loadURL('data:text/html,<p>no field')})"
           .\scripts\check-spelling.ps1 -Name 'nothing running'
           .\scripts\check-spelling.ps1 -Name 'YTD' -Exe $exe
-          .\scripts\check-spelling.ps1 -Name 'YTD again' -Exe $exe
           .\scripts\check-spelling.ps1 -Name 'YTD in Hebrew' -Exe $exe -Arguments '--lang=he'
-          .\scripts\check-spelling.ps1 -Name 'YTD, feature off' -Exe $exe -Arguments '--disable-features=WinUseBrowserSpellChecker,WinRetrieveSuggestionsOnlyOnDemand'
-          .\scripts\check-spelling.ps1 -Name 'Electron, one window without a text field' -Exe $e -Arguments 'D:\t\plain.js'
-          .\scripts\check-spelling.ps1 -Name 'Electron without a window' -Exe $e -Arguments 'D:\t\none.js'
-          .\scripts\check-spelling.ps1 -Name 'Electron, spelling languages empty' -Exe $e -Arguments 'D:\t\off.js'
+          Set-Content $T\he.js "const {app,BrowserWindow,session}=require('electron');app.whenReady().then(()=>{require('fs').writeFileSync('$($T.Replace('\','/'))/langs.txt',session.defaultSession.availableSpellCheckerLanguages.join(' ')+' | '+session.defaultSession.getSpellCheckerLanguages());try{session.defaultSession.setSpellCheckerLanguages(['he'])}catch(e){};new BrowserWindow().loadURL('data:text/html,<textarea autofocus>shalom</textarea>')})"
+          .\scripts\check-spelling.ps1 -Name 'Electron, spelling in Hebrew on' -Exe $e -Arguments "$T\he.js"
+          Get-Content $T\langs.txt
+          "##### Windows's own spelling, asked directly for each language"
+          Add-Type -TypeDefinition @'
+          using System; using System.Runtime.InteropServices;
+          [ComImport, Guid("8E018A9D-2415-4677-BF08-794EA61F94BB"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IFactory { [return: MarshalAs(UnmanagedType.IUnknown)] object Langs(); [PreserveSig] int IsSupported([MarshalAs(UnmanagedType.LPWStr)] string l, out int v); [PreserveSig] int Create([MarshalAs(UnmanagedType.LPWStr)] string l, [MarshalAs(UnmanagedType.IUnknown)] out object c); }
+          public static class Sp { public static string Try(string l) { var f = (IFactory)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("7AB36653-1796-484B-BDFA-E74F1DB7C1DC"))); int v; f.IsSupported(l, out v); object c = null; int hr = v != 0 ? f.Create(l, out c) : -1; return l + " supported=" + v + " create=" + hr; } }
+          '@
+          [Sp]::Try('en-US'); [Sp]::Try('he-IL'); [Sp]::Try('he')
+          Set-Content $T\com.ps1 'Start-Sleep 60'
+          .\scripts\check-spelling.ps1 -Name 'Electron, one window without a text field' -Exe $e -Arguments "$T\plain.js"
+          .\scripts\check-spelling.ps1 -Name 'Electron without a window' -Exe $e -Arguments "$T\none.js"
+          .\scripts\check-spelling.ps1 -Name 'Electron, spelling languages empty' -Exe $e -Arguments "$T\off.js"
           .\scripts\check-spelling.ps1 -Name 'Notepad' -Exe "$env:windir\System32\notepad.exe"
           "##### what an ordinary run left in the temporary folder"
           Get-ChildItem $env:TEMP | Where-Object Name -match 'ytd|yt-dlp' | Out-String
