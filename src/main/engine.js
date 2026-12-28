@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { L } from '../core/lang.js';
 import { asciiName, fileSize, formatTime, isYouTube } from '../core/text.js';
-import { MTIME_FLAG, hebrewToo, shellJoin, sizePlan, smallArgs } from '../core/advanced.js';
+import { MTIME_FLAG, hebrewToo, firstSection, shellJoin, sizePlan, smallArgs, withNameSuffix } from '../core/advanced.js';
 import { classify, friendlyError } from '../core/errors.js';
 import { changesLength, convertedTo, extraArgs, hasExtras, needsConversion, optionArgs, overriddenExtension, overridesFormat, plainNames, wantsUploadDate } from '../core/options.js';
 import { formatsUnknown, recordsInMpegts, sameVideoLink, videoInfo } from '../core/info.js';
@@ -99,7 +99,7 @@ export function buildArgs(m, job, { attempt = 1, cookies = [], hw = 'cpu', win =
     if (hasExtras(o)) {                  // extras → everything in its own folder
         a.push('-o', `${dir}/${num}${title}${esc(suffix)}${nameSuffix}/${name}.%(ext)s`);
     } else a.push('-o', `${dir}/${num}${name}.%(ext)s`);
-    const extra = hebrewToo(extraArgs(o, job.info.isLive).filter((x) => x !== MTIME_FLAG && !(job.range && x === '--embed-chapters')));
+    const extra = withNameSuffix(hebrewToo(extraArgs(o, job.info.isLive).filter((x) => x !== MTIME_FLAG && !(job.range && x === '--embed-chapters'))), nameSuffix);
     if (extra.includes('--split-chapters') && !extra.some((x) => x.startsWith('chapter:'))) {
         const part = win ? title.replace(/\.(\d+)s$/, (_, n) => `.${Math.min(60, n)}s`) : title;
         a.push('-o', `chapter:${dir}/${num}${part}${plain ? '_' : ' - '}%(section_number)02d${plain ? '_' : ' '}%(section_title).${win ? '50s' : '80B'}.%(ext)s`);
@@ -664,6 +664,10 @@ async function download(m, job) {
         }
     }
     if (text && o.subTracks && !o.subTracks.length) return fail(m, job, L('אין כתוביות לסרטון הזה', 'This video has no subtitles'));
+    const from = firstSection(o.extra ?? []), length = job.info.duration;
+    if (from != null && length != null && from >= length) {
+        return fail(m, job, L(`הקטע שבפרמטרים של "מתקדם" מתחיל ב-${formatTime(from)}, אבל הסרטון נגמר ב-${formatTime(length)}`, `The part in the Advanced parameters starts at ${formatTime(from)}, but the video ends at ${formatTime(length)}`));
+    }
     const fix = () => job.fix;
     const renameForOther = () => {        // same name, different video → keep both
         job.nameSuffix = ` (${++job.dupCount + 1})`;
@@ -697,7 +701,8 @@ async function download(m, job) {
         job.process = null;
         dropCookieFile(cookies.file);
         const err = r.err.split('\n').filter((l) => l && !l.startsWith('POST|') && !l.includes('Unknown codec') && !/^\s*WARNING:/.test(l)).join('\n');
-        if (err) lastError = err;
+        // ("Interrupted by user" after YTD itself stopped yt-dlp isn't what went wrong)
+        if (job.existingFile || job.qualityAbort || job.stalled) job.errorLine = ''; else if (err) lastError = err;
         job.note(`exit code ${r.status}`);
 
         // a mistake in the advanced parameters won't fix itself by retrying: say which one
@@ -730,7 +735,7 @@ async function download(m, job) {
                 job.alreadyExisted = true;
                 return finish(m, job, L('הקובץ כבר היה קיים', 'File already existed'));
             }
-            if (v === 'otherVideo') { renameForOther(); continue; }
+            if (v === 'otherVideo') { renameForOther(); if (job.dupCount < 200) attempt--; continue; }          // (nothing went wrong: it doesn't count as a try)
             job.note('the existing file is incomplete or damaged → replacing it');
             fix().forceOverwrite = true;
             job.output = null;

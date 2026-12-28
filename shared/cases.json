@@ -540,5 +540,29 @@
   {"fn":"fitReport","in":{"text":"short","max":100},"out":"short"},
   {"fn":"fitReport","in":{"text":"line 1 שורה\nline 2 שורה\nline 3 שורה\nline 4 שורה\nline 5 שורה\nline 6 שורה\nline 7 שורה\nline 8 שורה\nline 9 שורה\nline 10 שורה\nline 11 שורה\nline 12 שורה\nline 13 שורה\nline 14 שורה\nline 15 שורה\nline 16 שורה\nline 17 שורה\nline 18 שורה\nline 19 שורה\nline 20 שורה\nline 21 שורה\nline 22 שורה\nline 23 שורה\nline 24 שורה\nline 25 שורה\nline 26 שורה\nline 27 שורה\nline 28 שורה\nline 29 שורה\nline 30 שורה\nline 31 שורה\nline 32 שורה\nline 33 שורה\nline 34 שורה\nline 35 שורה\nline 36 שורה\nline 37 שורה\nline 38 שורה\nline 39 שורה\nline 40 שורה","max":700},"out":"line 1 שורה\nline 2 שורה\nline 3 שורה\nline 4 שורה\nline 5 שורה\nline 6 שורה\nline 7 שורה\nline 8 שורה\n…\nline 32 שורה\nline 33 שורה\nline 34 שורה\nline 35 שורה\nline 36 שורה\nline 37 שורה\nline 38 שורה\nline 39 שורה\nline 40 שורה"},
   {"fn":"fitReport","in":{"text":"line 1 שורה\nline 2 שורה\nline 3 שורה\nline 4 שורה\nline 5 שורה\nline 6 שורה\nline 7 שורה\nline 8 שורה\nline 9 שורה\nline 10 שורה\nline 11 שורה\nline 12 שורה\nline 13 שורה\nline 14 שורה\nline 15 שורה\nline 16 שורה\nline 17 שורה\nline 18 שורה\nline 19 שורה\nline 20 שורה\nline 21 שורה\nline 22 שורה\nline 23 שורה\nline 24 שורה\nline 25 שורה\nline 26 שורה\nline 27 שורה\nline 28 שורה\nline 29 שורה\nline 30 שורה\nline 31 שורה\nline 32 שורה\nline 33 שורה\nline 34 שורה\nline 35 שורה\nline 36 שורה\nline 37 שורה\nline 38 שורה\nline 39 שורה\nline 40 שורה","max":200},"out":"line 1 שורה\nline 2 שורה\nline 3 שורה\nline 4 שורה\nline 5 שורה\nl…"},
-  {"fn":"fitReport","in":{"text":"אאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאא","max":100},"out":"אאאאאאאאאאאאאאא…"}
+  {"fn":"fitReport","in":{"text":"אאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאא","max":100},"out":"אאאאאאאאאאאאאאא…"},
+
+  {"fn":"forOneVideo","in":"","out":{"lasting":[],"once":[]}},
+  {"fn":"forOneVideo","in":"-f 'bv*+ba/b' --merge-output-format mp4 --download-sections '*00:48:47-00:52:15' --force-keyframes-at-cuts -o 'Talk 6.%(ext)s'","out":{"lasting":["-f","bv*+ba/b","--merge-output-format","mp4"],"once":["--download-sections","*00:48:47-00:52:15","--force-keyframes-at-cuts","-o","Talk 6.%(ext)s"]}},
+  {"fn":"forOneVideo","in":"-r 5M -o '%(uploader)s - %(title)s.%(ext)s'","out":{"lasting":["-r","5M","-o","%(uploader)s - %(title)s.%(ext)s"],"once":[]}},
+  {"fn":"forOneVideo","in":"--output=talk.mp4 -osong.mp3 --download-sections=intro","out":{"lasting":[],"once":["--output=talk.mp4","-osong.mp3","--download-sections=intro"]}},
+  {"fn":"forOneVideo","in":"--sponsorblock-remove all --force-keyframes-at-cuts --download-sections '*0-30'","out":{"lasting":["--sponsorblock-remove","all","--force-keyframes-at-cuts"],"once":["--download-sections","*0-30"]}},
+  {"fn":"forOneVideo","in":"-o 'subtitle:subs.%(ext)s' --force-keyframes-at-cuts","out":{"lasting":["-o","subtitle:subs.%(ext)s","--force-keyframes-at-cuts"],"once":[]}},
+
+  {"fn":"withoutFixedName","in":"-f 'bv*+ba/b' --merge-output-format mp4 --download-sections '*00:48:47-00:52:15' --force-keyframes-at-cuts -o 'Talk 6.%(ext)s'","out":["-f","bv*+ba/b","--merge-output-format","mp4","--download-sections","*00:48:47-00:52:15","--force-keyframes-at-cuts"]},
+  {"fn":"withoutFixedName","in":"-o '%(id)s.%(ext)s' -r 5M","out":["-o","%(id)s.%(ext)s","-r","5M"]},
+
+  {"fn":"withNameSuffix","in":["-f 'bv*+ba/b' --merge-output-format mp4 --download-sections '*00:48:47-00:52:15' --force-keyframes-at-cuts -o 'Talk 6.%(ext)s'"," (2)"],"out":["-f","bv*+ba/b","--merge-output-format","mp4","--download-sections","*00:48:47-00:52:15","--force-keyframes-at-cuts","-o","Talk 6 (2).%(ext)s"]},
+  {"fn":"withNameSuffix","in":["--output=talk.mp4 -r 5M"," (3)"],"out":["--output","talk (3).mp4","-r","5M"]},
+  {"fn":"withNameSuffix","in":["-o '%(title)s' -o 'chapter:%(section_title)s.%(ext)s'"," (2)"],"out":["-o","%(title)s (2)","-o","chapter:%(section_title)s.%(ext)s"]},
+  {"fn":"withNameSuffix","in":["-o talk.mp4",""],"out":["-o","talk.mp4"]},
+
+  {"fn":"firstSection","in":"-f 'bv*+ba/b' --merge-output-format mp4 --download-sections '*00:48:47-00:52:15' --force-keyframes-at-cuts -o 'Talk 6.%(ext)s'","out":2927},
+  {"fn":"firstSection","in":"-r 5M","out":null},
+  {"fn":"firstSection","in":"--download-sections '*0-30'","out":0},
+  {"fn":"firstSection","in":"--download-sections '*5:00-6:00,*1:30-2:00'","out":90},
+  {"fn":"firstSection","in":"--download-sections intro","out":null},
+  {"fn":"firstSection","in":"--download-sections '*10-20' --download-sections=intro","out":null},
+  {"fn":"firstSection","in":"--download-sections '*-30-inf'","out":null},
+  {"fn":"firstSection","in":"--download-sections '*from-url'","out":null}
 ]

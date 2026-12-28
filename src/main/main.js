@@ -111,7 +111,7 @@ const host = {
         globalShortcut.unregisterAll();
         try { return !keys || globalShortcut.register(keys, pressed); } catch { return false; }
     },
-    /// A word about something that was asked for from outside the window.
+    show() { if (isTest) console.error('SHOW'); else showMain(); },
     tell(title, body) { if (isTest) console.error(`TELL|${title}|${body}`); else banner(title, body); },
     notify(title, body) {
         if (m.s.soundOn) playSound(m.s.soundName);

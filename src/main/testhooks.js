@@ -17,7 +17,7 @@ export function run({ m, win, settingsWin, openSettings, leave, writeFileSync })
         act: (s) => m.actions[s.args[0]](...s.args.slice(1)),
         settings: () => openSettings(),
         leave: () => { leave(); },
-        shortcut: () => m.downloadCopied(),
+        shortcut: () => m.openCopied(),
         clipboard: (s) => { process.env.YTD_CLIPBOARD = s.text; },
         shown: () => win().isVisible(),
         size: (s) => target(s).setContentSize(s.w, s.h),

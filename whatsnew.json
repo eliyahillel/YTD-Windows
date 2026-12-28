@@ -42,8 +42,8 @@
         },
         {
           "icon": "keyboard",
-          "he": "קיצור מקלדת שמוריד מכל תוכנה את הקישור שהעתקת. מפעילים אותו בהגדרות",
-          "en": "A keyboard shortcut that downloads the link you copied, from any program. Turn it on in Settings"
+          "he": "קיצור מקלדת שפותח את YTD מכל תוכנה, עם הקישור שהעתקת. מפעילים אותו בהגדרות",
+          "en": "A keyboard shortcut that opens YTD from any program, with the link you copied. Turn it on in Settings"
         },
         {
           "icon": "flask-conical",

@@ -4,8 +4,8 @@ import { copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileS
 import os from 'node:os';
 import path from 'node:path';
 import { L, Lang, resolveLang } from '../core/lang.js';
-import { asciiName, fieldTime, formatTime, isListLink, isYouTube, linksIn, looksLikeURL, parseRange, parseTime, videoKey } from '../core/text.js';
-import { ffRecipes, ffStep, isYtdlpName, parseFFmpegArgs, parseYtdlpArgs, shellJoin, shellSplit, splitCommand, ytdlpExtra } from '../core/advanced.js';
+import { asciiName, fieldTime, formatTime, isListLink, isYouTube, linksIn, looksLikeURL, parseRange, parseTime } from '../core/text.js';
+import { ffRecipes, ffStep, forOneVideo, isYtdlpName, parseFFmpegArgs, parseYtdlpArgs, shellJoin, shellSplit, splitCommand, withoutFixedName, ytdlpExtra } from '../core/advanced.js';
 import { classify, friendlyError } from '../core/errors.js';
 import { networkArgs, newOptions, plainNames } from '../core/options.js';
 import { channelTab, fileInfo, linkInfo, looksDegraded, playlistInfo, sameVideoLink, videoInfo } from '../core/info.js';
@@ -94,6 +94,8 @@ export class Model {
     #folderNoticeDone = false;
     #answer = null;
     #reading = false;
+    #commandLink = null;                 // the link of a pasted yt-dlp command: parts of the command may be meant for it alone
+    focus = 0;                           // goes up when the link field should get the cursor
 
     constructor(host, { appVersion, onChange }) {
         this.host = host;
@@ -115,6 +117,7 @@ export class Model {
 
     launch() {
         this.#loadHistory();
+        this.#dropOneVideo();
         this.checkTools();
         this.refreshBrowsers();
         this.checkClipboard();
@@ -148,6 +151,7 @@ export class Model {
         if (words.length > 1 && isYtdlpName(words[0])) {
             const c = splitCommand(text);
             this.save('advText', c.params);
+            this.#commandLink = c.link && linksIn(c.link)[0];
             return this.setUrl(c.link ?? '');
         }
         if (/[\r\n]/.test(text)) { this.url = text.trim().replace(/\s*[\r\n]+\s*/g, ' '); this.rev++; }       // the field has one line
@@ -164,7 +168,16 @@ export class Model {
     /// Text YTD itself puts on the clipboard is not offered back as a link.
     copy(text) { this.#lastClip = text.trim(); return this.host.writeClipboard(text); }
 
+    /// A part of a video (--download-sections) or a fixed file name in Advanced belongs to the video it was given for. It goes
+    /// when that one's download starts, when another link takes its place, and when YTD opens.
+    #dropOneVideo() {
+        this.#commandLink = null;
+        const { lasting, once } = forOneVideo(parseYtdlpArgs(this.s.advText).args);
+        if (once.length) { this.save('advText', shellJoin(lasting)); this.rev++; }
+    }
+
     #scheduleFetch() {
+        if (this.#commandLink && this.link !== this.#commandLink) this.#dropOneVideo();
         const id = ++this.#fetchId;
         for (const p of this.#fetchProcs) killTree(p);
         Object.assign(this, { info: null, fetchError: null, fetchCanRetry: false, fetchNeedsLogin: false, pendingDownload: false, playlist: null, wholePlaylist: false, skipped: new Set(), audioLang: null, subLang: null });
@@ -369,7 +382,10 @@ export class Model {
                             extra: extra.length ? extra : null, ffmpeg: ffStep(s, this.hw) });
     }
     /// The same choices for a video whose details aren't known yet (they describe the one in the link field).
-    #optionsForOthers() { return { ...this.currentOptions(), maxH264: 1080, videoMax: null, subTracks: null, audioLang: null }; }
+    #optionsForOthers() {
+        const o = this.currentOptions(), extra = withoutFixedName(o.extra ?? []);
+        return { ...o, extra: extra.length ? extra : null, maxH264: 1080, videoMax: null, subTracks: null, audioLang: null };
+    }
     /// Only the text is wanted, and this video has none.
     get noText() { return this.s.kind === 'subs' && !!this.info && !this.downloadsPlaylist && (this.info.isLive || !this.info.subChoices?.length); }
     /// The playlist's videos that are wanted, each with its number in the list.
@@ -490,18 +506,19 @@ export class Model {
         this.jobs.splice(this.jobs.indexOf(job), 1, ...batch);
     }
 
-    /// The global shortcut: downloads the copied link with the last choices, without opening the window.
-    async downloadCopied() {
+    /// The global shortcut: brings YTD to the front with the copied link in the field, so that everything about the download can
+    /// be seen and chosen first. (Without a link it only comes to the front.)
+    async openCopied() {
         const text = (await this.host.readClipboard().catch(() => '')).trim(), found = linksIn(text);
         // a copied article may be full of links: then only the first one was meant
         const links = text.split(/[\s,;|]+/).every((w) => !w || linksIn(w).length) ? found : found.slice(0, 1);
         this.#lastClip = text;                               // not offered again in the link field
-        if (!links.length) return this.host.tell(L('לא הועתק קישור', 'No link was copied'), L('מעתיקים את הקישור של הסרטון ולוחצים שוב על הקיצור.', "Copy the video's link, then press the shortcut again."));
-        const waiting = new Set(this.jobs.filter((j) => j.pending).map((j) => videoKey(j.info.url))), fresh = links.filter((l) => !waiting.has(videoKey(l)));
-        if (fresh.length) this.addLinks(fresh);
-        this.host.tell(fresh.length ? L('ההורדה התחילה', 'Download started') : L('הסרטון כבר בתור', 'Already in the queue'), links.length > 1 ? L(`${links.length} סרטונים`, `${links.length} videos`) : links[0].replace(/^https?:\/\/(www\.)?/, ''));
+        if (links.length && links.join() !== this.links.join()) this.setUrl(links.join(' '));
+        this.focus++;
+        this.changed();
+        this.host.show();
     }
-    applyShortcut() { this.shortcutTaken = !this.host.setShortcut(this.s.shortcutOn ? this.s.shortcut : null, () => this.downloadCopied()); this.changed(); }
+    applyShortcut() { this.shortcutTaken = !this.host.setShortcut(this.s.shortcutOn ? this.s.shortcut : null, () => this.openCopied()); this.changed(); }
 
     // ---------- files that are already on this computer ----------
 
@@ -535,6 +552,7 @@ export class Model {
     }
 
     #clearInput() {
+        this.#dropOneVideo();
         this.useRanges = false;
         this.#setRanges([{ start: '', end: '' }]);
         this.setUrl('');
@@ -745,7 +763,7 @@ export class Model {
             // a whole "yt-dlp … <link>" command: the link goes to the link field
             const c = splitCommand(String(t));
             this.save('advText', c.link ? c.params : String(t));
-            if (c.link) { this.rev++; this.setUrl(c.link); }
+            if (c.link) { this.rev++; this.#commandLink = linksIn(c.link)[0]; this.setUrl(c.link); }
             this.changed();
         },
         resetAdvanced: () => { for (const [k, v] of [['advValues', {}], ['advText', ''], ['ffRecipe', ''], ['ffCustom', ''], ['ffExt', '']]) this.save(k, v); this.rev++; this.changed(); },
@@ -820,7 +838,7 @@ export class Model {
         return {
             hebrew: Lang.hebrew, rev: this.rev, url: this.url, settings, outputDir: shortHome(s.outputDir),
             info: this.info ? info : null, formatRows, fetching: this.fetching, fetchError: this.fetchError, fetchCanRetry: this.fetchCanRetry, fetchNeedsLogin: this.fetchNeedsLogin,
-            links: this.links.length, noText: this.noText, audioLang: this.audioLang, subLang: this.subLang, shortcutTaken: this.shortcutTaken,
+            focus: this.focus, links: this.links.length, noText: this.noText, audioLang: this.audioLang, subLang: this.subLang, shortcutTaken: this.shortcutTaken,
             files: this.files, fileRecipes: this.files.length ? this.fileRecipes : [], fileRecipe: this.files.length ? this.fileRecipe : null,
             pendingDownload: this.pendingDownload, canDownload: this.canDownload, downloadsPlaylist: this.downloadsPlaylist,
             playlist: pl ? { title: pl.title, count: pl.entries.length, chosen: this.chosen.length, skipped: [...this.skipped], thumbnail: pl.entries[0].thumbnail } : null, wholePlaylist: this.wholePlaylist,

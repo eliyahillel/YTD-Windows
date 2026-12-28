@@ -34,6 +34,8 @@ const fns = {
     linksIn: T.linksIn, matchesSearch: ([q, t]) => T.matchesSearch(q, t), languageName: ({ code }) => T.languageName(code),
     transcript, audioLanguages: I.audioLanguages, subtitleChoices: ({ manual = [], automatic = [], language = null }) => I.subtitleChoices(manual, automatic, language),
     networkArgs: (t) => O.networkArgs(A.parseYtdlpArgs(t).args), sizePlan: ([mb, s]) => A.sizePlan(mb, s), sizeLimit: A.sizeLimit,
+    forOneVideo: (t) => A.forOneVideo(A.parseYtdlpArgs(t).args), withoutFixedName: (t) => A.withoutFixedName(A.parseYtdlpArgs(t).args),
+    withNameSuffix: ([t, x]) => A.withNameSuffix(A.parseYtdlpArgs(t).args, x), firstSection: (t) => A.firstSection(A.parseYtdlpArgs(t).args),
     smallArgs: ([mb, s]) => A.smallArgs(A.sizePlan(mb, s), 'cpu'),
     redact: ({ text, home }) => redact(text, home ?? null), fitReport: ({ text, max }) => fitReport(text, max),
     fileSize: ({ bytes }) => T.fileSize(bytes), qualityLabel: T.qualityLabel, heightLabel: T.heightLabel,

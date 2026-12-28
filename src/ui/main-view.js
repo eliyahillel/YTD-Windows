@@ -76,6 +76,7 @@ function InputSection({ st, open }) {
     const files = st.files.length, several = st.links > 1, many = st.downloadsPlaylist || several, text = st.settings.kind === 'subs';
     const n = files || (st.downloadsPlaylist ? st.playlist.chosen : several ? st.links : st.useRanges ? st.ranges.length : 1);
     const go = () => act('download');
+    useEffect(() => { if (st.focus) document.querySelector('.linkfield input')?.focus(); }, [st.focus]);
     return html`<section class="input">
         <div class="linkfield"><${Icon} n="link" size=${17} cls="tint"/>
             <${Field} value=${st.url} rev=${st.rev} onText=${(v) => act('url', v)} onEnter=${go} dir=${latin ? 'ltr' : null} autofocus aria-label=${L('קישור', 'Link')}

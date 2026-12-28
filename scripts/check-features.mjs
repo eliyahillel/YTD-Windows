@@ -215,29 +215,69 @@ const cases = {
     'the shortcut from any program': [{ YTD_SHOW: '' }, async (a) => {
         assert.equal((await a.state()).settings.shortcutOn, false, 'off until it is switched on');
         await a.act('set', 'shortcutOn', true);
-        await a.act('set', 'kind', 'audio');
+        const shows = () => a.errors.filter((l) => l === 'SHOW').length, shown = async (n) => { for (let i = 0; i < 40 && shows() < n; i++) await a.sleep(100); assert.equal(shows(), n, 'YTD comes to the front'); };
         const said = async (what) => { for (let i = 0; i < 40 && !what.test(a.errors.filter((l) => l.startsWith('TELL|')).at(-1) ?? ''); i++) await a.sleep(100); assert.match(a.errors.filter((l) => l.startsWith('TELL|')).at(-1) ?? '', what); };
         await a.send({ do: 'clipboard', text: 'nothing here' });
         await a.send({ do: 'shortcut' });
-        await said(/No link was copied/);
+        await shown(1);
+        assert.equal((await a.state()).url, '', 'without a link it only comes to the front');
         await a.send({ do: 'clipboard', text: `look: ${site}slow.mp4 and ${site}other.mp4` });
         await a.send({ do: 'shortcut' });
+        await shown(2);
+        let s = await a.until((x) => x.info, 40_000);
+        assert.deepEqual([s.jobs.length, s.url], [0, site + 'slow.mp4'], 'the first link of a text, with its details, and nothing downloads by itself');
         await a.send({ do: 'shortcut' });
-        await said(/Already in the queue/);
-        let s = await a.state();
-        assert.deepEqual([s.jobs.length, s.url], [1, ''], 'the first link of a text, once, and the window is left alone');
+        await shown(3);
+        assert.ok((await a.state()).info, 'the same link again: what was read stays');
         await a.send({ do: 'leave' });                      // closing leaves it running
         await said(/keeps running/);
-        s = await ended(a);
-        done(s, 1);
         await a.send({ do: 'clipboard', text: `${site}movie.mp4\n${site}other.mp4` });
         await a.send({ do: 'shortcut' });
-        s = await ended(a, 3);
-        done(s, 3);
+        await shown(4);
+        s = await a.until((x) => x.links === 2, 5000);
+        assert.equal(s.jobs.length, 0);
         await a.act('set', 'shortcutOn', false);
         await a.send({ do: 'leave' });
         await new Promise((r) => (a.p.exitCode !== null ? r() : a.p.once('exit', r)));
     }],
+    async 'parameters that were meant for one video'(a) {
+        // a whole command: its part and its name are for its own video
+        await a.act('url', `yt-dlp -r 9M --download-sections "*0:02-0:06" --force-keyframes-at-cuts -o "My talk.%(ext)s" --merge-output-format mp4 ${site}movie.mp4`);
+        await a.until((x) => x.info, 40_000);
+        await a.act('download');
+        let s = await ended(a);
+        done(s, 1);
+        assert.equal(path.basename(s.jobs[0].output), 'My talk.mp4');
+        assert.ok(Math.abs(seconds(s.jobs[0].output) - 4) < 0.3, String(seconds(s.jobs[0].output)));
+        assert.equal(s.settings.advText, '-r 9M --merge-output-format mp4', 'the rest stays on');
+        await get(a, 'other.mp4');
+        s = await ended(a, 2);
+        done(s, 2);
+        assert.ok(path.basename(s.jobs[0].output).startsWith('other') && Math.abs(seconds(s.jobs[0].output) - 8) < 0.3, story(s.jobs[0]));
+        // the same name for another video: both are kept (this went round and round, and said "Interrupted by user")
+        await a.act('advText', '-o "My talk.%(ext)s"');
+        await get(a, 'other.mp4');
+        s = await ended(a, 3);
+        done(s, 3);
+        assert.equal(path.basename(s.jobs[0].output), 'My talk (2).mp4', story(s.jobs[0]));
+        assert.ok(Math.abs(seconds(s.jobs[1].output) - 8) < 0.3);
+        // another link instead of the command's own: its part and its name go with it
+        await a.act('url', `yt-dlp -r 9M --download-sections "*0:02-0:06" ${site}movie.mp4`);
+        await a.act('url', site + 'other.mp4');
+        assert.equal((await a.state()).settings.advText, '-r 9M');
+        // a part that begins after the end is said plainly
+        await a.act('advText', '--download-sections "*48:47-52:15"');
+        await get(a, 'dub/master.m3u8');
+        s = await ended(a, 4);
+        assert.equal(s.jobs[0].state, 'failed');
+        assert.match(s.jobs[0].detail, /starts at 48:47, but the video ends at 0:06/);
+        // several videos can't share one name
+        await a.act('advText', '-o "My talk.%(ext)s"');
+        await a.act('url', `${site}movie.mp4 ${site}other.mp4`);
+        await a.act('download');
+        s = await ended(a, 6);
+        assert.deepEqual(s.jobs.slice(0, 2).map((j) => path.basename(j.output).slice(0, 5)), ['movie', 'other'], s.jobs.slice(0, 2).map(story).join('\n\n'));
+    },
     'a newer build of yt-dlp is offered, and only then': [{ YTD_NIGHTLY: '2099.1.1.1' }, async (a) => {
         await a.act('url', site + 'gone.mp4');
         await a.act('download');

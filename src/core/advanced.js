@@ -1,6 +1,6 @@
 // Advanced mode: the yt-dlp parameter catalog, the command parser, ffmpeg recipes and saved commands.
 import { L } from './lang.js';
-import { looksLikeURL } from './text.js';
+import { looksLikeURL, parseTime } from './text.js';
 
 /// Undoes what "smart" typing does to commands copied from notes or web pages.
 export function plainCommandText(s) {
@@ -92,6 +92,41 @@ export function splitCommand(text) {
     let link = null;
     const rest = t.filter((a, i) => { if (link == null && isLinkAt(t, i)) { link = a; return false; } return true; });
     return { params: shellJoin(rest), link };
+}
+
+/// The parameters one by one: { flag, value (null: none, or not one of `valued`), words }.
+function* eachParameter(args, valued) {
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i], long = a.startsWith('--'), eq = long ? a.indexOf('=') : -1, flag = !long ? a.slice(0, 2) : eq > 0 ? a.slice(0, eq) : a;
+        if (!valued.includes(flag)) { yield { flag: a, value: null, words: [a] }; continue; }
+        const attached = long ? (eq > 0 ? a.slice(eq + 1) : null) : a.length > 2 ? a.slice(2) : null;
+        yield { flag, value: attached ?? args[i + 1] ?? '', words: attached != null ? [a] : args.slice(i, i + 2) };
+        if (attached == null) i++;
+    }
+}
+const nameFlags = ['-o', '--output'];
+/// ("-o subtitle:…" and the like name other files, not the video)
+const namesVideo = (p) => nameFlags.includes(p.flag) && !/^(subtitle|thumbnail|description|annotation|infojson|link|chapter|pl_\w+):/.test(p.value);
+/// A name without anything of the video in it, such as "My talk.%(ext)s".
+const isFixedName = (p) => namesVideo(p) && !/%\((?!ext\))/.test(p.value);
+
+/// Splits advanced parameters: those that fit every video, and those that were meant for one, a part of it
+/// (--download-sections) or a fixed file name. Left on, they would cut and name the next videos too.
+export function forOneVideo(args) {
+    const all = [...eachParameter(args, ['--download-sections', ...nameFlags])], part = all.some((p) => p.flag === '--download-sections');
+    const cuts = all.some((p) => /^--(sponsorblock-remove|remove-chapters)/.test(p.flag));
+    const one = (p) => p.flag === '--download-sections' || isFixedName(p) || (part && !cuts && p.flag === '--force-keyframes-at-cuts');
+    return { lasting: all.filter((p) => !one(p)).flatMap((p) => p.words), once: all.filter(one).flatMap((p) => p.words) };
+}
+/// For several videos at once: a fixed name can't fit them all, so YTD names them.
+export const withoutFixedName = (args) => [...eachParameter(args, nameFlags)].filter((p) => !isFixedName(p)).flatMap((p) => p.words);
+/// The user's own name for the file, with `suffix` before its type: "talk.%(ext)s" → "talk (2).%(ext)s".
+export const withNameSuffix = (args, suffix) => (suffix ? [...eachParameter(args, nameFlags)].flatMap((p) => (namesVideo(p) ? [p.flag, p.value.replace(/(\.%\(ext\)s|\.[A-Za-z0-9]{2,4})?$/, (e) => suffix + e)] : p.words)) : args);
+/// Where the first part asked for with --download-sections begins, in seconds; null = no such parameter, or one that isn't plain times.
+export function firstSection(args) {
+    const parts = [...eachParameter(args, ['--download-sections'])].filter((p) => p.value != null).flatMap((p) => (p.value.startsWith('*') ? p.value.slice(1).split(',') : [null]));
+    const starts = parts.map((x) => { const m = /^\s*\*?([0-9:.]+)\s*-/.exec(x ?? ''); return m ? parseTime(m[1]) : null; });
+    return starts.length && starts.every((x) => x != null) ? Math.min(...starts) : null;
 }
 
 /// YouTube still calls Hebrew by its old code, "iw": asking for "he" alone finds nothing there.
