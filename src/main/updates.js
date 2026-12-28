@@ -17,7 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { L } from '../core/lang.js';
 import { isNewer } from '../core/text.js';
-import { env, isTest, isWin } from './env.js';
+import { env, isTest, isWin, portableRoot } from './env.js';
 import { toolsFree } from './leftovers.js';
 import { killChildren, runProcess } from './run.js';
 import { Tools } from './tools.js';
@@ -246,6 +246,7 @@ export class Updates {
     async installApp() {
         const f = this.#feed;
         if (!['available', 'installFailed'].includes(this.appState) || !f) return;
+        if (portableRoot && !isTest) return this.m.actions.downloadPage();          // the installer writes to drive C
         this.#set({ appState: 'installing', appError: null, appProgress: 0 });
         try {
             const dir = path.join(os.tmpdir(), 'YTD-update'), file = path.join(dir, `YTD-Setup-${f.version}.exe`);

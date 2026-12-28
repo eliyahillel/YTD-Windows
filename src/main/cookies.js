@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { L } from '../core/lang.js';
-import { env, isWin } from './env.js';
+import { env, isWin, realEnv } from './env.js';
 
 export const browsers = [
     { id: 'firefox', name: 'Firefox' }, { id: 'chrome', name: 'Chrome' }, { id: 'edge', name: 'Edge' }, { id: 'brave', name: 'Brave' },
@@ -30,7 +30,7 @@ export function browserExe(id) {
     }
     const rel = { chrome: 'Google\\Chrome\\Application\\chrome.exe', edge: 'Microsoft\\Edge\\Application\\msedge.exe',
                   brave: 'BraveSoftware\\Brave-Browser\\Application\\brave.exe', firefox: 'Mozilla Firefox\\firefox.exe' }[id];
-    const roots = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(Boolean);
+    const roots = [env.ProgramFiles, env['ProgramFiles(x86)'], realEnv.LOCALAPPDATA].filter(Boolean);
     if (id === 'firefox' && firefoxRoots().some((r) => existsSync(path.join(r, 'profiles.ini')))) return 'firefox';   // also the Store version
     return roots.map((r) => path.join(r, rel)).find((p) => existsSync(p)) ?? null;
 }
@@ -41,8 +41,8 @@ export const installedBrowsers = () => browsers.filter((b) => browserExe(b.id));
 function firefoxRoots() {
     if (env.YTD_FIREFOXROOT) return [env.YTD_FIREFOXROOT];                  // test hook
     if (!isWin) return [path.join(os.homedir(), 'Library/Application Support/Firefox')];
-    const roots = [path.join(env.APPDATA || '', 'Mozilla', 'Firefox')];
-    const pk = path.join(env.LOCALAPPDATA || '', 'Packages');                // Firefox from the Microsoft Store
+    const roots = [path.join(realEnv.APPDATA || '', 'Mozilla', 'Firefox')];
+    const pk = path.join(realEnv.LOCALAPPDATA || '', 'Packages');                // Firefox from the Microsoft Store
     try {
         for (const n of readdirSync(pk)) if (n.startsWith('Mozilla.Firefox_')) roots.push(path.join(pk, n, 'LocalCache', 'Roaming', 'Mozilla', 'Firefox'));
     } catch {}

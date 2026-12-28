@@ -6,7 +6,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { L, Lang } from '../core/lang.js';
 import { looksLikeURL } from '../core/text.js';
-import { dataDir, env, isTest, isWin, localDir } from './env.js';
+import { dataDir, env, isTest, isWin, localDir, portableRoot } from './env.js';
 import { Model, writeJSON } from './model.js';
 import { Bridge } from './bridge.js';
 import { ResolvePlugin } from './resolve-plugin.js';
@@ -22,7 +22,10 @@ if (isWin) app.setAppUserModelId('com.eliyahillel.ytd.windows');
 const background = process.argv.includes('--background');        // started by the DaVinci panel: stay out of the way
 const linkIn = (argv) => argv.slice(1).find(looksLikeURL);
 if (isTest && !isWin) app.setActivationPolicy('accessory');        // test runs never take the focus or a place in the Dock
-if (isTest && isWin) { app.disableHardwareAcceleration(); app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion'); }      // so covered test windows can be photographed
+// Portable: Windows's spelling and its cache of compiled shaders keep files on drive C, so neither is used.
+if (isWin && (isTest || portableRoot)) app.disableHardwareAcceleration();
+const without = [...(isTest && isWin ? ['CalculateNativeWinOcclusion'] : []), ...(portableRoot ? ['WinUseBrowserSpellChecker'] : [])];      // (the first: so covered test windows can be photographed)
+if (without.length) app.commandLine.appendSwitch('disable-features', without.join(','));
 if (!isTest && !app.requestSingleInstanceLock()) app.exit(0);
 
 const ui = path.join(import.meta.dirname, '..', 'ui');
@@ -299,7 +302,7 @@ app.on('will-quit', () => {
 app.whenReady().then(() => {
     // no menu bar on Windows; a Mac (development) needs one for copy and paste to work
     Menu.setApplicationMenu(isWin ? null : Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]));
-    if (env.YTD_ONEFOLDER) session.defaultSession.setSpellCheckerEnabled(false);      // Windows's spelling keeps files on drive C
+    if (portableRoot) session.defaultSession.setSpellCheckerEnabled(false);
     m = new Model(host, { appVersion: app.getVersion(), onChange: pushSoon });
     if (!m.s.soundName) m.s.soundName = defaultSound();
     nativeTheme.themeSource = m.s.appearance;

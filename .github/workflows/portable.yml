@@ -1,10 +1,10 @@
-# Does the one-folder kit (scripts/kit-onefolder.mjs) leave drive C alone? Everything written there is read from Windows's
+# Does the portable build (scripts/portable.mjs) leave drive C alone? Everything written there is read from Windows's
 # own journal, next to the same time with nothing running.
-name: One folder
+name: Portable
 on: { workflow_dispatch: {} }
 permissions: { contents: read }
 jobs:
-  onefolder:
+  portable:
     runs-on: windows-2025
     timeout-minutes: 60
     defaults: { run: { shell: cmd } }
@@ -16,10 +16,10 @@ jobs:
       - uses: actions/cache@v6
         with: { path: vendor, key: "vendor-${{ hashFiles('scripts/vendor.mjs') }}" }
       - run: npm run vendor
-      - run: npm run dist && node scripts/kit-onefolder.mjs && move dist\kit-onefolder "D:\YTD-Test"
+      - run: npm run dist && node scripts/portable.mjs && move dist\YTD-portable "D:\YTD-Test"
         env: { YTD_FAST: '1' }
       - uses: actions/upload-artifact@v7
-        with: { name: kit-onefolder, path: 'D:\YTD-Test', retention-days: 3 }
+        with: { name: YTD-portable, path: 'D:\YTD-Test', retention-days: 3 }
       - name: Refuses on drive C
         run: |
           mkdir C:\refuse && copy D:\YTD-Test\run.cmd C:\refuse\run.cmd
@@ -39,18 +39,19 @@ jobs:
         run: |
           reg export HKCU D:\r0.reg /y >nul
           node scripts/usn.mjs start D:\u3
-          start "" /b cmd /c D:\YTD-Test\ytd.cmd
+          start "" D:\YTD-Test\app\YTD.exe
           ping -n 40 127.0.0.1 >nul
           tasklist /FI "IMAGENAME eq YTD.exe"
           taskkill /IM YTD.exe
           ping -n 10 127.0.0.1 >nul
           taskkill /F /IM YTD.exe
-          node scripts/usn.mjs show D:\u3 "ytd.cmd" > D:\ytd.txt
+          node scripts/usn.mjs show D:\u3 "YTD.exe" > D:\ytd.txt
           type D:\ytd.txt
           reg export HKCU D:\r1.reg /y >nul
-          echo ##### registry: ytd.cmd
+          echo ##### registry: YTD.exe
           node scripts/regdiff.mjs D:\r0.reg D:\r1.reg
-          dir /s /b D:\YTD-Test\data\ytd | findstr /v session
+          dir /s /b D:\YTD-Test\data | findstr /v /i session
+          if not exist D:\YTD-Test\data\home\AppData\Roaming\YTD\app.json exit /b 1
           exit /b 0
       - name: The first look
         run: |

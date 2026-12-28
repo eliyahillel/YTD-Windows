@@ -3,7 +3,7 @@
 // properly; then every program that runs from YTD's own tools folders and whose parent is gone is stopped.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { env, isWin, localDir } from './env.js';
+import { env, isWin, localDir, portableRoot } from './env.js';
 import { runProcess } from './run.js';
 import { Tools } from './tools.js';
 
@@ -44,7 +44,7 @@ export async function stopLeftovers() {
     let old = null;
     try { old = parseInt(readFileSync(mark, 'utf8')) || 0; } catch {}
     try { mkdirSync(localDir, { recursive: true }); writeFileSync(mark, String(process.pid)); } catch {}
-    if (old == null || !isWin) return;
+    if (old == null || !isWin || portableRoot) return;          // (PowerShell keeps files of its own on drive C)
     // The panel in DaVinci also runs this ffmpeg; DaVinci is alive, so it is left alone. Looks again until nothing is found:
     // when yt-dlp ends by itself in the middle of this, the ffmpeg it started stays.
     // Right after a crash Windows may still list the YTD that crashed: its number, from the mark, counts as gone.

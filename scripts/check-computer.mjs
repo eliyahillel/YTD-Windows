@@ -5,7 +5,7 @@ import { launch } from './drive.mjs';
 
 const win = process.platform === 'win32', out = (exe, ...a) => { try { return execFileSync(exe, a, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { return ''; } };
 const reg = (key, name) => { const m = /REG_DWORD\s+0x([0-9a-f]+)/i.exec(out('reg', 'query', key, '/v', name)); return m ? parseInt(m[1], 16) : null; };
-// (PowerShell and the browsers keep files of their own on drive C, so the one-folder kit does without them)
+// (PowerShell and the browsers keep files of their own on drive C, so the portable build does without them)
 const one = !!process.env.YTD_ONEFOLDER, ps = (code) => one ? 'not asked' : out('powershell', '-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; ' + code);
 const lines = [], warn = [], say = (k, v) => lines.push(`${k.padEnd(22)} ${v}`);
 

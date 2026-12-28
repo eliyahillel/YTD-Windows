@@ -1,13 +1,14 @@
-// The kit for a computer whose drive C must stay untouched: dist/kit-onefolder. No installer (it always leaves a copy of itself
+// YTD without an installer, for a computer whose drive C must stay untouched: dist/YTD-portable. No installer (it always leaves a copy of itself
 // and shortcuts on drive C): the unpacked app, the checks, and everything they write sit in the one folder it is put in.
 //   run.cmd [computer]   the checks; refuses to start if the folder, or any place it would write to, is on the system drive
-//   ytd.cmd              YTD itself, by hand, with the same places
+//   app\YTD.exe          YTD itself (portable.txt next to it keeps everything in this folder; see src/main/env.js)
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-const root = path.resolve(import.meta.dirname, '..'), kit = path.join(root, 'dist', 'kit-onefolder');
+const root = path.resolve(import.meta.dirname, '..'), kit = path.join(root, 'dist', 'YTD-portable');
 rmSync(kit, { recursive: true, force: true });
 mkdirSync(path.join(kit, 'scripts'), { recursive: true });
 cpSync(path.join(root, 'dist', 'win-unpacked'), path.join(kit, 'app'), { recursive: true });
+writeFileSync(path.join(kit, 'app', 'portable.txt'), 'While this file is here, YTD keeps everything it writes in the folder above.\r\n');
 for (const f of ['drive', 'site', 'place', 'check-computer', 'feed', 'check-app', 'check-hard', 'check-features']) cpSync(path.join(root, 'scripts', f + '.mjs'), path.join(kit, 'scripts', f + '.mjs'));
 const cmd = (name, text) => writeFileSync(path.join(kit, name), text.replace(/\n/g, '\r\n'));
 const places = String.raw`@echo off
@@ -54,10 +55,5 @@ echo === %1
 if errorlevel 1 set FAILED=1
 type "results\%1.txt"
 exit /b 0
-`);
-cmd('ytd.cmd', places + String.raw`set "YTD_DATA=%YTD_ONEFOLDER%\ytd"
-set "YTD_NOUPDATE=1"
-"%YTD_EXE%" --disable-gpu --disable-gpu-shader-disk-cache
-"%BIN%\deno.exe" run -A --no-lock --no-config scripts\place.mjs after
 `);
 console.log('✓', kit);

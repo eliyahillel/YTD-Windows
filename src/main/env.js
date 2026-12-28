@@ -1,6 +1,7 @@
 // Where things live, and test-mode switches. On Windows: %APPDATA%\YTD (settings, history, the DaVinci bridge) and
 // %LOCALAPPDATA%\YTD (caches, the updated yt-dlp, the sign-in profiles).
 // The app also runs on a Mac for development; there it keeps to a folder of its own, never the Mac app's.
+import { existsSync, mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -9,6 +10,17 @@ export const env = process.env;
 /// Test runs (YTD_TEST=1) never touch the real settings, history or bridge: YTD_DATA says where they go.
 export const isTest = !!env.YTD_TEST;
 
+/// The portable build (scripts/portable.mjs): a file portable.txt next to YTD.exe. Everything YTD and its programs write
+/// then stays in the folder around it (settings, caches, temporary files, downloads), so drive C is left alone.
+/// This runs before anything else asks for a folder. `realEnv`: the computer's own places, for finding browsers.
+export const realEnv = { ...env };
+export const portableRoot = isWin && existsSync(path.join(path.dirname(process.execPath), 'portable.txt')) ? path.resolve(path.dirname(process.execPath), '..') : null;
+if (portableRoot && !env.YTD_ONEFOLDER) {
+    const data = path.join(portableRoot, 'data'), h = path.join(data, 'home');
+    Object.assign(env, { YTD_ONEFOLDER: data, TEMP: path.join(data, 'temp'), TMP: path.join(data, 'temp'), USERPROFILE: h, APPDATA: path.join(h, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(h, 'AppData', 'Local'),
+        DENO_DIR: path.join(data, 'deno'), XDG_CACHE_HOME: path.join(data, 'cache'), CUDA_CACHE_PATH: path.join(data, 'cache') });
+    for (const d of [env.TEMP, env.APPDATA, env.LOCALAPPDATA, env.DENO_DIR, env.XDG_CACHE_HOME]) mkdirSync(d, { recursive: true });
+}
 const home = os.homedir();
 const dev = path.join(home, 'Library', 'Application Support', 'YTD-Windows-dev');
 export const dataDir = env.YTD_DATA || (isWin ? path.join(env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'YTD') : dev);

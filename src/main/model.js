@@ -10,7 +10,7 @@ import { classify, friendlyError } from '../core/errors.js';
 import { networkArgs, newOptions, plainNames } from '../core/options.js';
 import { channelTab, fileInfo, linkInfo, looksDegraded, playlistInfo, sameVideoLink, videoInfo } from '../core/info.js';
 import { encoded, fitReport, redact } from '../core/report.js';
-import { dataDir, env, isTest, isWin, shortHome } from './env.js';
+import { dataDir, env, isTest, isWin, portableRoot, shortHome } from './env.js';
 import { Tools } from './tools.js';
 import { killChildren, killTree, runProcess, running } from './run.js';
 import { browserName, dropCookieFile, firefoxCookies, firefoxProfiles, installedBrowsers, ownWindow, writeCookieFile } from './cookies.js';
@@ -21,7 +21,7 @@ import { fail, probeMedia, runJob, stopFully } from './engine.js';
 import { APP_REPO, Updates } from './updates.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-export const defaultFolder = path.join(os.homedir(), 'Downloads', 'YTD');
+export const defaultFolder = portableRoot ? path.join(portableRoot, 'Downloads') : path.join(os.homedir(), 'Downloads', 'YTD');
 
 const DEFAULTS = {
     outputDir: defaultFolder, language: 'system', appearance: 'system', soundOn: true, soundName: '',

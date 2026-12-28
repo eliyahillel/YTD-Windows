@@ -1,4 +1,4 @@
-// For the one-folder kit. `before`: every place the checks write to must really be off the system drive (links are followed),
+// For the portable build. `before`: every place the checks write to must really be off the system drive (links are followed),
 // else exit 2 and nothing runs. `after`: which files appeared or changed on the system drive meanwhile, in the places
 // programs usually write to and this user can read. Windows itself also writes there, so a line is a question, not a verdict.
 import { execFileSync } from 'node:child_process';

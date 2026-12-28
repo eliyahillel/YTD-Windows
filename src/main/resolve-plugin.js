@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { L } from '../core/lang.js';
-import { env, isWin, resourcesDir } from './env.js';
+import { env, isWin, portableRoot, resourcesDir } from './env.js';
 import { runProcess } from './run.js';
 
 const ID = 'com.eliyahillel.ytd';
@@ -29,6 +29,8 @@ export class ResolvePlugin {
     get upToDate() { try { return readFileSync(this.#stampFile, 'utf8') === this.version; } catch { return false; } }
 
     async install() {
+        // DaVinci loads panels only from its own folder under ProgramData
+        if (portableRoot && !env.YTD_RESOLVEROOT) return L('בגרסה הניידת אי אפשר להתקין את הפאנל, כי DaVinci טוען אותו רק מכונן C', "The portable version can't install the panel: DaVinci loads it only from drive C");
         if (!existsSync(path.join(src(), 'main.js'))) return L('קובצי הפאנל חסרים בתוך YTD', "The panel's files are missing from YTD");
         if (!this.studio) return needStudio();
         if (!await this.#writable()) { const e = await this.#askAdmin(); if (e) return e; }
