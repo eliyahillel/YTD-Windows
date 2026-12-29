@@ -319,7 +319,6 @@ export function parseFFmpegArgs(text) {
 /// `sizeMB`: the most the new file may weigh; its parameters are worked out from the length (`smallArgs`).
 /// `fallback`: the same step on the processor, if the graphics card's encoder refuses this video.
 export function ffStep({ ffRecipe, ffCustom, ffExt, ffKeep, ffSize, kind, audioFormat }, hw = 'cpu') {
-    if (kind === 'subs') return null;
     if (ffRecipe === 'custom') {
         const p = parseFFmpegArgs(ffCustom);
         if (!p.args.length) return null;

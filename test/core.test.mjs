@@ -56,7 +56,7 @@ test('commands', () => {
     const s = { ffRecipe: 'small', ffCustom: '', ffExt: '', ffKeep: true, kind: 'video', audioFormat: 'mp3' };
     const v = { ...s, ffRecipe: 'vertical' };
     assert.ok(A.ffStep(v, 'nvenc').args.includes('h264_nvenc')); assert.ok(A.ffStep(v, 'nvenc').fallback.includes('libx264')); eq(A.ffStep(v, 'cpu').fallback, undefined); eq(A.ffStep({ ...v, kind: 'audio' }), null);
-    eq(A.ffStep({ ...s, ffSize: '16 MB' }, 'nvenc').sizeMB, 16); eq(A.ffStep({ ...s, ffSize: 'x' }).sizeMB, 25); eq(A.ffStep({ ...s, kind: 'subs' }), null);
+    eq(A.ffStep({ ...s, ffSize: '16 MB' }, 'nvenc').sizeMB, 16); eq(A.ffStep({ ...s, ffSize: 'x' }).sizeMB, 25);
     assert.ok(A.smallArgs(A.sizePlan(25, 60), 'nvenc').join(' ').includes('h264_nvenc -preset p5 -b:v 3038k'));
 });
 

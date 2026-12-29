@@ -4,15 +4,15 @@
   "panel/helpers.js": "7c03fc11e74208162b22e57f025c30085e31d73061648f07c8f7a7e6af27ec11",
   "panel/icon.png": "feb01c9c91940ddd4b3c3cd7324a87b868027dd19028b12e46974562a3fb2af1",
   "panel/index.html": "23ec2bca6155185b2f8d45079b2e955d337bc1122e43e7773e40578d7d1d35d1",
-  "panel/main.js": "7676766236d6efa4c22045a93ff4fb48166f50447c2c326704831aad131884aa",
+  "panel/main.js": "87e09f1a1fda41fa612ba1a85a1d50632d2a47b94bce0841eaa9f412fd6653fc",
   "panel/manifest.xml": "199cdbe97a5ac7b19e569b2ccccfe174667ebdb904a1afcbe94979469ab09797",
   "panel/package.json": "4aa208a3d50bfc7412b65224370cc40e974b072d403507cbfa141b7bbe4f2585",
-  "panel/platform.js": "f2a8723ad16068f1cf9f3202d1ec933a539facca121bba85cb0928d2c7447957",
+  "panel/platform.js": "e50afff64a377d947efe765459c4c649c812538863b420aa08999e81fe70f8c2",
   "panel/preload.js": "8beb9a61dd354635c07e941ffbe857c511d016031224372d0b8f971621321980",
-  "panel/renderer.js": "8800a8aada62382ec48eaffa4d99c3ece22c42ba8c456da11bf5e63d2abac9fd",
+  "panel/renderer.js": "2ae67d437f74223fe73c6f46c2eef5a0413eb4d76b0daa85c244e5f26847c9a7",
   "panel/style.css": "06fbad80ba7f7d5af3f0fe4ad981ae0d66a34ee494e056ad9f1de46de36bb5d2",
   "panel/suggest.js": "64835d2ed8e1c052055d0cdc6c6822b1ecc48cb35825c241c7583fea9177c36e",
   "test/panel.test.mjs": "0b6fa671a0311aed9dc83c467281ecfd13e645b0f95cc561183dc37b18793108",
-  "shared/cases.json": "5f9af3c649c4ee63d6f4dd0c88969e8984dbb45d15b3a630210f9b9a5747fce8"
+  "shared/cases.json": "98e6174fdb1d21282fdc9151ed14e541ed2ba33f76136a4dd19b0eb2307fa3a7"
  }
 }

@@ -4,7 +4,7 @@
 import { html, Icon, act, useEffect, useLayoutEffect, useRef } from './kit.js';
 import { L } from '../core/lang.js';
 import { heightLabel, qualityLabel } from '../core/text.js';
-import { CODECS, audioTitle, codecTitle, textTitle } from '../core/options.js';
+import { CODECS, audioTitle, codecTitle } from '../core/options.js';
 import { originalCodec } from '../core/info.js';
 
 const H = 30, GAP = 10, DURATION = 550;
@@ -43,8 +43,6 @@ export function codecLabel(c, info) {
 
 export function FormatPills({ st }) {
     const { info, settings: s } = st, video = s.kind === 'video';
-    const text = useRef(false);                         // what the one pill is about (it stays so while it splits)
-    if (!video) text.current = s.kind === 'subs';
     const root = useRef(), at = useRef(video ? 1 : 0), shown = useRef(null), raf = useRef(0);
 
     const draw = () => {
@@ -101,7 +99,6 @@ export function FormatPills({ st }) {
         ${pill(s.maxHeight === 0 ? best : res(s.maxHeight), s.maxHeight, (v) => act('set', 'maxHeight', Number(v)), [o(0, best), html`<hr/>`, ...hs.map((h) => o(h, res(h)))], L('רזולוציה', 'Resolution'))}
         ${pill(codecLabel(s.codec, info), s.codec, (v) => act('set', 'codec', v), codecs.map((c) => o(c, codecLabel(c, info) + (c === original ? L(' (מקורי)', ' (original)') : ''))),
                L('H.264 נפתח בכל תוכנה. VP9 ו-AV1 מגיעים עד 4K בלי המרה, אבל לא כל תוכנה פותחת אותם.', 'H.264 opens in every app. VP9 and AV1 go up to 4K without conversion, but not every app can open them.'))}
-        ${text.current ? pill(textTitle(s.textFormat), s.textFormat, (v) => act('set', 'textFormat', v), ['srt', 'txt'].map((f) => o(f, textTitle(f))), L('כתוביות עם זמנים, או תמלול נקי לקריאה', 'Subtitles with times, or a clean transcript to read'))
-                       : pill(audioTitle(s.audioFormat), s.audioFormat, (v) => act('set', 'audioFormat', v), ['mp3', 'm4a'].map((f) => o(f, audioTitle(f))), L('סוג קובץ', 'File type'))}
+        ${pill(audioTitle(s.audioFormat), s.audioFormat, (v) => act('set', 'audioFormat', v), ['mp3', 'm4a'].map((f) => o(f, audioTitle(f))), L('סוג קובץ', 'File type'))}
     </div>`;
 }

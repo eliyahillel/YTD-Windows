@@ -12,7 +12,7 @@ import * as I from '../src/core/info.js';
 import * as O from '../src/core/options.js';
 import * as T from '../src/core/text.js';
 import { classify, friendlyError } from '../src/core/errors.js';
-import { cutSrt, transcript } from '../src/core/srt.js';
+import { cutSrt } from '../src/core/srt.js';
 import { fitReport, redact } from '../src/core/report.js';
 
 const data = mkdtempSync(path.join(os.tmpdir(), 'ytd-shared-'));
@@ -31,9 +31,8 @@ const encoderAside = (a) => a.map((x) => x.replace(A.enc('h264', 'cpu').join(' '
 const fns = {
     parseTypedTime: T.parseTypedTime, parseTime: T.parseTime, fieldTime: T.fieldTime, formatTime: T.formatTime,
     isNewer: ([a, b]) => T.isNewer(a, b), normalizeLink: T.normalizeLink, isYouTubeHost,
-    linksIn: T.linksIn, matchesSearch: ([q, t]) => T.matchesSearch(q, t), languageName: ({ code }) => T.languageName(code),
-    transcript, audioLanguages: I.audioLanguages, subtitleChoices: ({ manual = [], automatic = [], language = null }) => I.subtitleChoices(manual, automatic, language),
-    networkArgs: (t) => O.networkArgs(A.parseYtdlpArgs(t).args), sizePlan: ([mb, s]) => A.sizePlan(mb, s), sizeLimit: A.sizeLimit,
+    linksIn: T.linksIn, pastedAgain: ([a, b]) => T.pastedAgain(a, b), matchesSearch: ([q, t]) => T.matchesSearch(q, t), languageName: ({ code }) => T.languageName(code),
+    audioLanguages: I.audioLanguages, sizePlan: ([mb, s]) => A.sizePlan(mb, s), sizeLimit: A.sizeLimit,
     forOneVideo: (t) => A.forOneVideo(A.parseYtdlpArgs(t).args), withoutFixedName: (t) => A.withoutFixedName(A.parseYtdlpArgs(t).args),
     withNameSuffix: ([t, x]) => A.withNameSuffix(A.parseYtdlpArgs(t).args, x), firstSection: (t) => A.firstSection(A.parseYtdlpArgs(t).args),
     smallArgs: ([mb, s]) => A.smallArgs(A.sizePlan(mb, s), 'cpu'),

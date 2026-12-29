@@ -111,11 +111,25 @@ export function normalizeLink(raw) {
 export const videoKey = (l) => { const id = /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|live\/|embed\/|v\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/.exec(l)?.[1]; return id ? 'youtube ' + id : l; };
 /// Every link in a text, in order, each video once. A text with one link gives what `normalizeLink` gives.
 export function linksIn(raw) {
-    // links that were pasted one right after the other, or with only a comma between them
-    const text = String(raw ?? '').replace(/[,;|](?=https?:\/\/)/g, ' ').replace(/([A-Za-z0-9_-])(?=https?:\/\/)/g, '$1 '), seen = new Set();
+    // the same text twice in a row, whatever it ends with ("…/https://…"); links that were pasted one right after the other, or with only a comma between them
+    const text = String(raw ?? '').trim().replace(/^(https?:\/\/\S+?)(?:\s*\1)+$/, '$1').replace(/[,;|](?=https?:\/\/)/g, ' ').replace(/([A-Za-z0-9_-])(?=https?:\/\/)/g, '$1 '), seen = new Set();
     const found = (text.match(/https?:\/\/[^\s<>"']+|(?<!\S)(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/[^\s<>"']+/g) ?? []).map(normalizeLink);
     return (found.length ? found : [normalizeLink(text)]).filter((l) => l && !seen.has(videoKey(l)) && seen.add(videoKey(l)));
 }
+/// The link field went from `before` to `after`: was the link that is already there pasted into it again (after it, before it or
+/// in the middle of it)? → what was pasted, which is all the field should hold; null = something else was typed or pasted.
+export function pastedAgain(before, after) {
+    const n = after.length - before.length, keys = linkKeys(before);
+    if (n <= 0 || !keys) return null;
+    for (let k = 0; k <= before.length && after.startsWith(before.slice(0, k)); k++) {
+        if (after.slice(k + n) !== before.slice(k)) continue;
+        const pasted = after.slice(k, k + n).trim();
+        if (pasted === before.trim() || (pasted.split(/\s+/).every(looksLikeURL) && linkKeys(pasted) === keys)) return pasted;
+    }
+    return null;
+}
+/// Which videos a text's links lead to, to compare two texts ("" = none).
+export const linkKeys = (text) => linksIn(text).map(videoKey).join('\n');
 /// First words of YouTube addresses that aren't a channel's old-style name (youtube.com/SomeChannel).
 const youtubePages = new Set(['watch', 'playlist', 'shorts', 'live', 'feed', 'results', 'embed', 'v', 'e', 'clip', 'hashtag', 'gaming', 'music', 'movies',
     'premium', 'account', 'attribution_link', 'redirect', 'source', 'channel', 'c', 'user', 'post', 'oembed', 'news', 'sports', 'learning', 'podcasts', 'about']);

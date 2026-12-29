@@ -65,12 +65,12 @@ const cases = {
         await a.act('files', [f]);
         await a.act('set', 'fileRecipe', 'mute');
         await a.act('download');
-        await a.act('set', 'kind', 'subs');
+        await a.act('set', 'kind', 'audio');
         await get(a, 'talk.html');
         const s = await ended(a, 2), { launch } = await import('./drive.mjs');
         await a.quit();
         const b = await launch({ YTD_DATA: a.data, YTD_LANG: 'en' });
-        try { const t = await b.state(); assert.deepEqual(t.jobs.map((j) => [j.kind, j.local, j.subtitle, j.output]), s.jobs.map((j) => [j.kind, j.local, j.subtitle, j.output])); assert.deepEqual(t.jobs.map((j) => [j.kind, j.local]), [['subs', false], ['video', true]]); } finally { await b.quit(); }
+        try { const t = await b.state(); assert.deepEqual(t.jobs.map((j) => [j.kind, j.local, j.subtitle, j.output]), s.jobs.map((j) => [j.kind, j.local, j.subtitle, j.output])); assert.deepEqual(t.jobs.map((j) => [j.kind, j.local]), [['audio', false], ['video', true]]); } finally { await b.quit(); }
     },
     async 'links that wait survive a restart'(a) {
         await a.act('url', `${site}slow.mp4 ${site}2/slow.mp4 ${site}3/slow.mp4`);
@@ -122,42 +122,6 @@ const cases = {
         s = await ended(a, 2);
         done(s, 2);
         assert.equal(sound(s.jobs[0].output).channels, other === 'es' ? 1 : 2, story(s.jobs[0]));
-    },
-    async 'only the text: subtitles, a transcript, a part of it'(a) {
-        await a.act('set', 'kind', 'subs');
-        await get(a, 'talk.html');
-        let s = await ended(a);
-        done(s, 1);
-        assert.ok(/^הרצאה.*\.he\.srt$/.test(out(a).join()), out(a).join());
-        await a.act('set', 'textFormat', 'txt');
-        await get(a, 'talk.html');
-        s = await ended(a, 2);
-        done(s, 2);
-        assert.equal(readFileSync(s.jobs[0].output, 'utf8').replace(/\r|\uFEFF/g, ''), 'שלום לכולם וברוכים הבאים\n');
-        await get(a, 'talk.html', () => a.act('subLang', 'en'));
-        s = await ended(a, 3);
-        assert.equal(readFileSync(s.jobs[0].output, 'utf8').replace(/\r|\uFEFF/g, ''), 'Hello everyone.\n\nBye.\n');
-        await get(a, 'talk.html', async () => { await a.act('subLang', 'en'); await a.act('useRanges', true); await a.act('range', (await a.state()).ranges[0].id, 'start', '10'); });
-        s = await ended(a, 4);
-        assert.equal(readFileSync(s.jobs[0].output, 'utf8').replace(/\r|\uFEFF/g, ''), 'Bye.\n');
-        // once more: the same text isn't saved twice; a file somebody changed isn't replaced
-        const n = out(a).length;
-        await get(a, 'talk.html');
-        s = await ended(a, 5);
-        assert.ok(s.jobs[0].alreadyExisted && out(a).length === n, story(s.jobs[0]));
-        writeFileSync(s.jobs[0].output, 'my notes');
-        await get(a, 'talk.html');
-        s = await ended(a, 6);
-        assert.ok(s.jobs[0].output.includes(' (2)') && readFileSync(s.jobs[1].output, 'utf8') === 'my notes', s.jobs[0].output);
-        // a video without subtitles says so before anything starts
-        await a.act('url', site + 'movie.mp4');
-        s = await a.until((x) => x.info, 40_000);
-        assert.ok(s.noText && !s.canDownload);
-        await a.act('url', `${site}movie.mp4 ${site}talk.html`);
-        await a.act('download');
-        s = await ended(a, 8);
-        assert.deepEqual(s.jobs.slice(0, 2).map((j) => j.state), ['failed', 'done'], s.jobs.slice(0, 2).map(story).join('\n\n'));
-        assert.match(s.jobs[0].detail, /no subtitles/);
     },
     async 'files from this computer'(a) {
         const dir = path.join(a.data, 'סרטים שלי');
@@ -239,6 +203,41 @@ const cases = {
         await a.act('set', 'shortcutOn', false);
         await a.send({ do: 'leave' });
         await new Promise((r) => (a.p.exitCode !== null ? r() : a.p.once('exit', r)));
+    }],
+    'a link pasted over the one that filled in by itself': [() => ({ YTD_CLIPBOARD: site + 'movie.mp4' }), async (a) => {
+        const X = site + 'movie.mp4', field = () => a.js(`document.querySelector('.linkfield input').value`);
+        // what Ctrl+V does: the event, and then the text at the cursor (`from` to `to` were selected)
+        const paste = (text, from, to = from) => a.js(`(() => { const i = document.querySelector('.linkfield input'), d = new DataTransfer(); d.setData('text/plain', ${JSON.stringify(text)}); i.focus(); i.setSelectionRange(${from}, ${to});
+            i.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true })); document.execCommand('insertText', false, ${JSON.stringify(text)}); })()`);
+        const once = async () => { for (let i = 0; i < 40 && await field() !== X; i++) await a.sleep(50); const s = await a.state(); assert.deepEqual([await field(), s.url, s.links], [X, X, 1]); return s; };
+        await a.until((x) => x.info, 40_000);
+        assert.equal((await once()).autoPasteQuestion, false, 'nothing is asked before a paste');
+        for (const at of [X.length, 0, 12]) {
+            await paste(X, at);
+            const s = await once();
+            assert.ok(s.info && s.autoPasteQuestion, 'the details stay, and the question comes');
+        }
+        await soon(a, `[...document.querySelectorAll('.card b')].some((b) => b.textContent === 'Turn off automatic pasting?')`);
+        if (process.env.YTD_SHOTS) await a.shot(path.join(process.env.YTD_SHOTS, 'win-question.png'));
+        await a.act('keepAutoPaste', true);
+        await paste(X, 0, X.length);
+        assert.equal((await once()).autoPasteQuestion, false, 'after "Keep" it is not asked again');
+        // another link next to it is still a second link
+        await paste(' ' + site + 'other.mp4', X.length);
+        assert.equal((await a.until((x) => x.links === 2, 5000)).autoPasteQuestion, false);
+    }],
+    'turning automatic pasting off': [() => ({ YTD_CLIPBOARD: site + 'movie.mp4' }), async (a) => {
+        const X = site + 'movie.mp4';
+        await a.until((x) => x.url === X, 5000);
+        await a.act('pasted', X);                           // over the selected link: nothing changes in the field
+        assert.equal((await a.state()).autoPasteQuestion, true);
+        await soon(a, `[...document.querySelectorAll('.card button')].some((b) => b.textContent === 'Turn off' && (b.click(), true))`);
+        let s = await a.until((x) => !x.autoPasteQuestion, 5000);
+        assert.deepEqual([s.settings.autoPaste, s.url], [false, X]);
+        const { launch } = await import('./drive.mjs');
+        await a.quit();
+        const b = await launch({ YTD_DATA: a.data, YTD_LANG: 'en', YTD_CLIPBOARD: X });
+        try { await b.sleep(1500); s = await b.state(); assert.deepEqual([s.settings.autoPaste, s.url], [false, ''], 'it stays off, and nothing fills in'); } finally { await b.quit(); }
     }],
     async 'parameters that were meant for one video'(a) {
         // a whole command: its part and its name are for its own video

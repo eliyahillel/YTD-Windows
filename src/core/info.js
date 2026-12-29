@@ -45,23 +45,9 @@ export function audioLanguages(formats) {
     return others.length ? [list[0], ...others] : [];
 }
 
-/// The subtitles to choose from when only the text is wanted → [{ code, auto }], the best first: in the video's own
-/// language, then the creator's others (Hebrew and English first), then YouTube's automatic Hebrew and English.
-export function subtitleChoices(manual, automatic, language) {
-    const own = manual.filter((l) => l !== 'live_chat'), orig = automatic.find((l) => l.endsWith('-orig')), spoken = langBase(language ?? orig), list = [];
-    const add = (code, auto) => { if (code && !list.some((x) => x.code === code || (auto && langBase(x.code) === langBase(code)))) list.push({ code, auto }); };
-    if (spoken) {
-        add(own.find((l) => l === language) ?? own.find((l) => langBase(l) === spoken), false);
-        if (!list.length) add(orig ?? automatic.find((l) => langBase(l) === spoken), true);
-    }
-    for (const l of [...pickSubTracks(own, []), ...own]) add(l, false);
-    for (const l of pickSubTracks([], automatic)) add(l, true);
-    return list;
-}
-
 const blank = { uploader: '', duration: null, thumbnail: null, maxHeight: null, heights: [], maxH264: 100_000, codecMax: {}, fps: null,
                 id: null, chapters: [], liveStatus: null, isLive: false, hasAudio: null, videoFormatCount: 0, formatRows: [],
-                clientStep: 0, uploadDate: null, subTracks: null, idIsFileName: false, audioLangs: [], subChoices: null };
+                clientStep: 0, uploadDate: null, subTracks: null, idIsFileName: false, audioLangs: [] };
 
 /// Resolutions are the short side, the way YouTube names them: 1080 = "1080p", also for vertical videos.
 export function videoInfo(json, url) {
@@ -92,7 +78,7 @@ export function videoInfo(json, url) {
              hasAudio: formats.length ? formats.some((f) => (f.acodec ?? 'none') !== 'none') : null,
              videoFormatCount: count, formatRows: formats.map(formatRow).filter(Boolean), uploadDate: str(json.upload_date),
              audioLangs: audioLanguages(formats),
-             subTracks: { all: pickSubTracks(manual, automatic), own: pickSubTracks(manual, []) }, subChoices: subtitleChoices(manual, automatic, str(json.language)) };
+             subTracks: { all: pickSubTracks(manual, automatic), own: pickSubTracks(manual, []) } };
 }
 
 /// A video listed inside a playlist: we know its name and link, not yet its formats.

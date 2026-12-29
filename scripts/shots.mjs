@@ -40,12 +40,9 @@ async function set(he, theme) {
         await a.shot(n('10-chosen'));
         await a.send({ do: 'set', values: { playlist: null, url: 'https://youtu.be/aaaaaaaaaaa https://youtu.be/bbbbbbbbbbb https://vimeo.com/1' } }); await settle(a);
         await a.shot(n('11-links'));
-        const dubbed = { ...info(he), audioLangs: ['en-US', 'es', 'he'], subChoices: [{ code: 'en', auto: false }, { code: 'iw', auto: true }] };
+        const dubbed = { ...info(he), audioLangs: ['en-US', 'es', 'he'] };
         await a.send({ do: 'set', values: { url: 'https://youtu.be/x', info: dubbed, audioLang: 'es' } }); await a.act('set', 'maxHeight', 1080); await settle(a, 700);
         await a.shot(n('12-language'));
-        await a.act('set', 'kind', 'subs'); await a.act('set', 'textFormat', 'txt'); await settle(a, 900);
-        await a.shot(n('13-text'));
-        await a.act('set', 'kind', 'video');
         await a.send({ do: 'set', values: { url: '', info: null, files: [{ path: '/x/a.mov', name: he ? 'ראיון עם סבא.mov' : 'Interview with grandpa.mov', hasVideo: true, duration: 1290, size: 2.1e9 }] } }); await a.act('set', 'fileRecipe', 'small'); await settle(a, 700);
         await a.shot(n('14-file'));
         await a.send({ do: 'rows', rows: [...history(he), ...history(he), ...history(he)] }); await a.send({ do: 'set', values: { files: [], url: '' } }); await settle(a, 700);

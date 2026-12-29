@@ -73,51 +73,46 @@ function InputSection({ st, open }) {
     const o = st.options, { info } = st, live = !!info?.isLive, t = targetHeight(o);
     const first = /\p{L}/u.exec(st.url)?.[0], latin = !!first && !/[\u0590-\u08FF]/.test(first);
     const quality = t != null ? qualityLabel(t) : L('האיכות הזו', 'This quality');
-    const files = st.files.length, several = st.links > 1, many = st.downloadsPlaylist || several, text = st.settings.kind === 'subs';
+    const files = st.files.length, several = st.links > 1, many = st.downloadsPlaylist || several;
     const n = files || (st.downloadsPlaylist ? st.playlist.chosen : several ? st.links : st.useRanges ? st.ranges.length : 1);
     const go = () => act('download');
     useEffect(() => { if (st.focus) document.querySelector('.linkfield input')?.focus(); }, [st.focus]);
     return html`<section class="input">
         <div class="linkfield"><${Icon} n="link" size=${17} cls="tint"/>
-            <${Field} value=${st.url} rev=${st.rev} onText=${(v) => act('url', v)} onEnter=${go} dir=${latin ? 'ltr' : null} autofocus aria-label=${L('קישור', 'Link')}
+            <${Field} value=${st.url} rev=${st.rev} onText=${(v) => act('url', v)} onEnter=${go} onPaste=${(e) => act('pasted', e.clipboardData.getData('text'))} dir=${latin ? 'ltr' : null} autofocus aria-label=${L('קישור', 'Link')}
                 placeholder=${L('הדבק קישור ולחץ Enter', 'Paste a link and press Enter')}/>
             ${st.fetching && html`<${Spinner}/>`}
             ${st.url && html`<${IconButton} icon="circle-x" size=${17} cls="faint" title=${L('נקה', 'Clear')} onClick=${() => { act('url', ''); clearField(); }}/>`}
             <button type="button" class="go" disabled=${!st.canDownload} onClick=${go}><${Icon} n=${st.pendingDownload ? 'hourglass' : 'arrow-down'} size=${16}/>
                 <span>${st.pendingDownload ? L('ממתין', 'Waiting') : (files ? L('עבד', 'Process') : L('הורד', 'Download')) + (n > 1 ? ` ${n}` : '')}</span></button></div>
         ${st.signingIn && html`<${SigningIn} b=${st.signingIn} st=${st}/>`}
+        ${st.autoPasteQuestion && html`<${AutoPasteQuestion}/>`}
         ${several && html`<div class="card line"><${Icon} n="list-ordered" size=${20} cls="tint"/><div class="grow"><b>${L(`${st.links} קישורים`, `${st.links} links`)}</b><p class="dim">${L('יירדו אחד אחרי השני, עם הבחירות שלמטה.', "They'll download one after the other, with the choices below.")}</p></div></div>`}
         ${files > 0 ? html`<${Files} st=${st}/>` : html`<${Preview} st=${st} open=${open}/>
         ${info && st.playlist && html`<${PlaylistQuestion} st=${st} open=${open}/>`}
         ${st.previous && html`<${AlreadyDownloaded} p=${st.previous}/>`}
         <div class="row"><${Segments} cls="kind" value=${st.settings.kind} onChange=${(v) => act('set', 'kind', v)}
-                options=${[{ v: 'video', t: L('וידאו', 'Video'), icon: 'film' }, { v: 'audio', t: L('אודיו', 'Audio'), icon: 'music' }, { v: 'subs', t: L('טקסט', 'Text'), icon: 'captions' }]}/>
+                options=${[{ v: 'video', t: L('וידאו', 'Video'), icon: 'film' }, { v: 'audio', t: L('אודיו', 'Audio'), icon: 'music' }]}/>
             <${FormatPills} st=${st}/><${LanguagePill} st=${st}/></div>
         <div class="row chips"><span class="dim">${L('להוריד גם:', 'Also get:')}</span>
             ${[['wantSubs', 'captions', L('כתוביות', 'Subtitles'), L('כתוביות בעברית ובאנגלית (קובצי SRT)', 'Hebrew and English subtitles (SRT files)')],
                ['wantThumb', 'image', L('תמונה', 'Thumbnail'), L('התמונה הממוזערת של הסרטון (JPG)', "The video's thumbnail (JPG)")],
                ['wantInfo', 'file-text', L('תיאור', 'Description'), L('קובץ טקסט עם התיאור, הערוץ, התאריך ומספר הצפיות', 'A text file with the description, channel, date and view count')]]
-                .map(([k, icon, name, tip]) => html`<${Chip} key=${k} on=${st.settings[k] && !text} icon=${icon} title=${tip} disabled=${text} onClick=${() => act('set', k, !st.settings[k])}>${name}<//>`)}
+                .map(([k, icon, name, tip]) => html`<${Chip} key=${k} on=${st.settings[k]} icon=${icon} title=${tip} onClick=${() => act('set', k, !st.settings[k])}>${name}<//>`)}
             <span class="grow"/>
             <${Chip} on=${st.useRanges} icon="scissors" title=${L('הורד רק קטע מהסרטון', 'Download only part of the video')} disabled=${many || live} onClick=${() => act('useRanges', !st.useRanges)}>${L('רק קטע', 'Clip only')}<//>
             <${Chip} on=${st.advancedCount > 0} icon="sliders-horizontal" title=${L('פרמטרים של yt-dlp ועיבוד ב-ffmpeg', 'yt-dlp parameters and ffmpeg processing')} onClick=${() => open('advanced')}>${L('מתקדם', 'Advanced')}${st.advancedCount > 0 && ` · ${st.advancedCount}`}<//></div>
         ${st.useRanges && !many && !live && html`<${Ranges} st=${st}/>`}
-        ${st.noText && html`<p class="note orange"><${Icon} n="triangle-alert"/>${live ? L('לשידור חי אין עדיין כתוביות.', "A live stream doesn't have subtitles yet.") : L('אין כתוביות לסרטון הזה', 'This video has no subtitles')}</p>`}
-        ${live && !text && html`<p class="note red"><${Icon} n="radio"/>${L('זה שידור חי. ההקלטה מתחילה מעכשיו ונמשכת עד שתעצור אותה, והקובץ נשמר כשעוצרים.', 'This is a live stream. Recording starts now and runs until you stop it; the file is saved when you stop.')}</p>`}
+        ${live && html`<p class="note red"><${Icon} n="radio"/>${L('זה שידור חי. ההקלטה מתחילה מעכשיו ונמשכת עד שתעצור אותה, והקובץ נשמר כשעוצרים.', 'This is a live stream. Recording starts now and runs until you stop it; the file is saved when you stop.')}</p>`}
         ${needsConversion(o) && !live && html`<p class="note orange"><${Icon} n="triangle-alert"/>${L(`${quality} ב-H.264 דורש המרה במחשב, וזה איטי. כדי לקבל את הקובץ מהר: 1080p, או VP9/AV1.`,
             `${quality} in H.264 has to be converted on your computer, which is slow. For a fast download pick 1080p, or VP9/AV1.`)}</p>`}`}
     </section>`;
 }
 
-/// The language to hear the video in, when it was dubbed: only an icon until another one is chosen. For text alone: which
-/// subtitles to take.
+/// The language to hear the video in, when it was dubbed: only an icon until another one is chosen.
 function LanguagePill({ st }) {
-    const i = st.info, text = st.settings.kind === 'subs';
+    const i = st.info;
     if (!i || st.downloadsPlaylist) return null;
-    if (text) {
-        const list = i.subChoices ?? [], now = st.subLang ?? list[0]?.code, name = (c) => languageName(c.code) + (c.auto ? L(' (אוטומטי)', ' (automatic)') : '');
-        return list.length > 1 && html`<${PillSelect} icon="languages" text=${name(list.find((c) => c.code === now) ?? list[0])} value=${now} onPick=${(v) => act('subLang', v)} options=${list.map((c) => [c.code, name(c)])} title=${L('שפת הכתוביות', 'Subtitle language')}/>`;
-    }
     return i.audioLangs?.length > 1 && html`<${PillSelect} icon="languages" text=${st.audioLang && languageName(st.audioLang)} value=${st.audioLang ?? i.audioLangs[0]} onPick=${(v) => act('audioLang', v)}
         options=${i.audioLangs.map((l, n) => [l, languageName(l) + (n ? '' : L(' (מקורי)', ' (original)'))])} title=${L('שפת הדיבור', 'Spoken language')}/>`;
 }
@@ -177,6 +172,12 @@ function PlaylistQuestion({ st, open }) {
 }
 
 const when = (ms) => new Date(ms).toLocaleString(Lang.hebrew ? 'he-IL' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' });
+/// The link was pasted by hand although YTD had already filled it in. Stays until it is answered; Enter still downloads.
+const AutoPasteQuestion = () => html`<div class="card line"><${Icon} n="clipboard" size=${20} cls="tint"/>
+    <div class="grow"><b>${L('לבטל את ההדבקה האוטומטית?', 'Turn off automatic pasting?')}</b><p class="dim">${L('הדבקת קישור ש-YTD כבר הכניס לבד. אפשר לשנות את זה גם בהגדרות.', 'You pasted a link that YTD had already filled in. You can also change this in Settings.')}</p></div>
+    <button type="button" class="btn" onClick=${() => act('keepAutoPaste', false)}>${L('כן, לבטל', 'Turn off')}</button>
+    <button type="button" class="btn" onClick=${() => act('keepAutoPaste', true)}>${L('לא, להשאיר', 'Keep')}</button></div>`;
+
 const AlreadyDownloaded = ({ p }) => html`<div class="card warm line"><${Icon} n="history" size=${20} cls="orange"/>
     <div class="grow"><b>${L('כבר הורדת את הסרטון הזה', 'You already downloaded this video')}${p.count > 1 && L(` (${p.count} פעמים)`, ` (${p.count} times)`)}</b><p class="dim one">${when(p.date)} · ${p.subtitle}</p></div>
     <button type="button" class="btn" onClick=${() => act('reveal', p.id)}>${L('הצג בתיקייה', 'Show in folder')}</button></div>`;
@@ -202,13 +203,13 @@ function Ranges({ st }) {
 
 // ---------- the list ----------
 
-function Empty() {
+function Empty({ st }) {
     const tip = (icon, title, text) => html`<div class="tip"><span class="disc"><${Icon} n=${icon} size=${18}/></span><div><b>${title}</b><p class="dim">${text}</p></div></div>`;
     return html`<div class="empty"><span class="disc huge"><${Icon} n="arrow-down-to-line" size=${42}/></span><div class="tips">
         ${tip('list-music', L('כמה סרטונים בבת אחת', 'Several videos at once'), L('קישור לפלייליסט, שלם או רק מה שתבחר, או כמה קישורים בהדבקה אחת.', 'A playlist link, all of it or the videos you choose, or several links in one paste.'))}
         ${tip('scissors', L('רק קטע', 'Just a part'), L('לפי זמנים או לפי פרק. קישור עם זמן מתחיל את הקטע משם.', 'By time or chapter. A link with a timestamp starts the clip there.'))}
         ${tip('radio', L('שידורים חיים', 'Live streams'), L('מקליט מהרגע שלוחצים עד שעוצרים, והקובץ נשמר כשעוצרים.', 'Records from when you press Download until you stop, then saves the file.'))}
-        ${tip('clipboard', L('בלי להדביק', 'No pasting needed'), L('העתקת קישור? הוא נכנס לבד כשחוזרים לאפליקציה.', 'Copied a link? It fills in by itself when you come back to the app.'))}
+        ${st.settings.autoPaste && tip('clipboard', L('בלי להדביק', 'No pasting needed'), L('העתקת קישור? הוא נכנס לבד כשחוזרים לאפליקציה.', 'Copied a link? It fills in by itself when you come back to the app.'))}
         ${tip('file-video', L('קובץ מהמחשב', 'A file on this computer'), L('גרור סרטון לחלון כדי להמיר אותו, להקטין אותו לשליחה או להוציא ממנו MP3.', 'Drag a video onto the window to convert it, shrink it for sharing or take an MP3 out of it.'))}
         ${tip('lock-open', L('סרטונים נעולים', 'Locked videos'), L('הגבלת גיל או חברי ערוץ: בהגדרות מתחברים דרך הדפדפן.', 'Age-restricted or members-only: sign in through your browser in Settings.'))}</div></div>`;
 }
@@ -218,7 +219,7 @@ const LONG_LIST = 9;
 function Downloads({ st, report }) {
     const [query, setQuery] = useState(''), { jobs } = st, long = jobs.length >= LONG_LIST, q = long ? query.trim() : '';
     const found = q ? jobs.filter((j) => matchesSearch(q, `${j.title} ${j.uploader ?? ''} ${j.subtitle}`)) : jobs, open = jobs.filter((j) => j.state === 'failed' || j.state === 'cancelled').length;
-    if (!jobs.length) return html`<section class="list"><${Empty}/></section>`;
+    if (!jobs.length) return html`<section class="list"><${Empty} st=${st}/></section>`;
     return html`<section class="list"><div class="line head"><h3>${L('הורדות', 'Downloads')}</h3><span class="count">${q ? ltr(`${found.length} / ${jobs.length}`) : jobs.length}</span><span class="grow"/>
             ${long && html`<label class="search"><${Icon} n="search" size=${15} cls="dim"/><input type="text" value=${query} spellcheck="false" placeholder=${L('חיפוש', 'Search')} aria-label=${L('חיפוש ברשימה', 'Search the list')} onInput=${(e) => setQuery(e.target.value)} onKeyDown=${(e) => { if (e.key === 'Escape') setQuery(''); }}/>
                 ${query && html`<${IconButton} icon="x" size=${14} solid=${false} title=${L('נקה', 'Clear')} onClick=${() => setQuery('')}/>`}</label>`}
@@ -248,7 +249,7 @@ function Row({ j, st, report }) {
     };
     return html`<article class="card job" draggable=${j.state === 'done'} onDragStart=${(e) => { e.preventDefault(); window.ytd.drag(j.id); }}
             onDblClick=${(e) => { if (!e.target.closest('button')) act('open', j.id); }} onContextMenu=${(e) => { if (!getSelection().toString()) { e.preventDefault(); window.ytd.jobMenu(j.id); } }}>
-        <${Picture} src=${j.thumbnail} cls="small">${(j.kind !== 'video' || !j.thumbnail) && html`<${Icon} n=${{ audio: 'music', subs: 'captions' }[j.kind] ?? 'film'} size=${22} cls=${j.thumbnail ? 'over' : 'dim'}/>`}<//>
+        <${Picture} src=${j.thumbnail} cls="small">${(j.kind !== 'video' || !j.thumbnail) && html`<${Icon} n=${j.kind === 'audio' ? 'music' : 'film'} size=${22} cls=${j.thumbnail ? 'over' : 'dim'}/>`}<//>
         <div class="about"><h4 class="one" dir="auto">${j.title}</h4><p class="dim one">${j.subtitle}</p>
             ${active && html`<div class=${cx('bar', j.progress == null && 'busy')} role="progressbar" aria-valuenow=${j.progress != null ? Math.round(j.progress * 100) : null}><i style=${{ width: j.progress != null ? `${(j.progress * 100).toFixed(1)}%` : '' }}/></div>`}
             <p class=${cx('state', j.state === 'failed' ? 'red' : j.warning ? 'orange' : 'dim')}>${status && html`<${Icon} n=${status[0]} size=${15} cls=${status[1]} solid=${status[2] !== false}/>`}<span>${j.detail}</span></p>

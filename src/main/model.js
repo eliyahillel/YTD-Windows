@@ -4,10 +4,10 @@ import { copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileS
 import os from 'node:os';
 import path from 'node:path';
 import { L, Lang, resolveLang } from '../core/lang.js';
-import { asciiName, fieldTime, formatTime, isListLink, isYouTube, linksIn, looksLikeURL, parseRange, parseTime } from '../core/text.js';
+import { asciiName, fieldTime, formatTime, isListLink, isYouTube, linkKeys, linksIn, looksLikeURL, parseRange, pastedAgain, parseTime } from '../core/text.js';
 import { ffRecipes, ffStep, forOneVideo, isYtdlpName, parseFFmpegArgs, parseYtdlpArgs, shellJoin, shellSplit, splitCommand, withoutFixedName, ytdlpExtra } from '../core/advanced.js';
 import { classify, friendlyError } from '../core/errors.js';
-import { networkArgs, newOptions, plainNames } from '../core/options.js';
+import { newOptions, plainNames } from '../core/options.js';
 import { channelTab, fileInfo, linkInfo, looksDegraded, playlistInfo, sameVideoLink, videoInfo } from '../core/info.js';
 import { encoded, fitReport, redact } from '../core/report.js';
 import { dataDir, env, isTest, isWin, portableRoot, shortHome } from './env.js';
@@ -25,15 +25,15 @@ export const defaultFolder = portableRoot ? path.join(portableRoot, 'Downloads')
 
 const DEFAULTS = {
     outputDir: defaultFolder, language: 'system', appearance: 'system', soundOn: true, soundName: '',
-    kind: 'video', maxHeight: 1080, codec: 'h264', audioFormat: 'mp3', textFormat: 'srt', wantSubs: false, wantThumb: false, wantInfo: false,
+    kind: 'video', maxHeight: 1080, codec: 'h264', audioFormat: 'mp3', wantSubs: false, wantThumb: false, wantInfo: false,
     embedMeta: true, autoUpdate: true, cookiesBrowser: '', firefoxProfile: '', signedIn: {},
     advValues: {}, advText: '', ffRecipe: '', ffCustom: '', ffExt: '', ffKeep: true, ffSize: '25', fileRecipe: 'mp4', ytdlpHistory: [], ffHistory: [],
-    shortcutOn: false, shortcut: 'Control+Alt+Y', backgroundNoticeShown: false,
+    autoPaste: true, autoPasteKept: false, shortcutOn: false, shortcut: 'Control+Alt+Y', backgroundNoticeShown: false,
     folderNoticeShown: false, lastUpdate: null, whatsNewSeen: null, whatsNewPreviewed: null, updating: null, windowBounds: null,
 };
 /// What the windows may set directly.
-const settable = ['language', 'appearance', 'soundOn', 'soundName', 'kind', 'maxHeight', 'codec', 'audioFormat', 'textFormat', 'wantSubs', 'wantThumb', 'wantInfo',
-                  'embedMeta', 'autoUpdate', 'ffRecipe', 'ffCustom', 'ffExt', 'ffKeep', 'ffSize', 'fileRecipe', 'shortcutOn', 'shortcut', 'firefoxProfile'];
+const settable = ['language', 'appearance', 'soundOn', 'soundName', 'kind', 'maxHeight', 'codec', 'audioFormat', 'wantSubs', 'wantThumb', 'wantInfo',
+                  'embedMeta', 'autoUpdate', 'autoPaste', 'ffRecipe', 'ffCustom', 'ffExt', 'ffKeep', 'ffSize', 'fileRecipe', 'shortcutOn', 'shortcut', 'firefoxProfile'];
 
 export function writeJSON(file, obj) {
     mkdirSync(path.dirname(file), { recursive: true });
@@ -66,7 +66,6 @@ export class Model {
     wholePlaylist = false;
     skipped = new Set();                 // the playlist's videos that aren't wanted, by link
     audioLang = null;                    // the language to hear the video in; null = the original
-    subLang = null;                      // the subtitles to take when only the text is wanted; null = the best (subChoices[0])
     files = [];                          // files on this computer to work on, instead of a link: { path, name, hasVideo, duration, size }
     shortcutTaken = false;               // another program has the global shortcut
     useRanges = false;
@@ -90,6 +89,8 @@ export class Model {
     #order = 0;
     #rangeId = 1;
     #lastClip = null;
+    #autoFilled = null;                  // the text YTD put in the field by itself, for as long as it is there
+    autoPasteQuestion = false;           // the user pasted a link that YTD had already filled in: do they want it to?
     #forcedUpdate = false;
     #folderNoticeDone = false;
     #answer = null;
@@ -101,6 +102,7 @@ export class Model {
         this.host = host;
         this.onChange = onChange;
         this.s = { ...DEFAULTS, ...readSaved(this.#settingsFile, {}) };
+        if (this.s.kind !== 'video' && this.s.kind !== 'audio') this.s.kind = 'video';
         if (env.YTD_LANG) this.s.language = env.YTD_LANG;
         if (env.YTD_APPEARANCE) this.s.appearance = env.YTD_APPEARANCE;
         if (env.YTD_OUT) this.s.outputDir = env.YTD_OUT;
@@ -142,10 +144,19 @@ export class Model {
     get several() { return this.links.length > 1; }
 
     setUrl(text, fromWindow = false) {
-        const before = this.url.trim();
+        const was = this.url, before = was.trim();
         this.url = text;
         if (!fromWindow) this.rev++;
         if (text.trim() === before) return this.changed();
+        // the link that is already here was pasted again: it stays once
+        const once = fromWindow ? pastedAgain(was, text) : null;
+        if (once) {
+            if (was === this.#autoFilled) this.#askAboutAutoPaste();
+            this.url = text = once;
+            this.rev++;
+            if (once === before) return this.changed();          // what was read about it stays
+        }
+        if (text !== this.#autoFilled) this.#autoFilled = null;
         // a pasted yt-dlp command: its parameters go to Advanced, its link stays here
         const words = shellSplit(text);
         if (words.length > 1 && isYtdlpName(words[0])) {
@@ -163,7 +174,14 @@ export class Model {
         const t = (await this.host.readClipboard().catch(() => '')).trim();
         if (!t || t === this.#lastClip) return;
         this.#lastClip = t;
-        if (t.split(/\s+/).every(looksLikeURL) && !this.url.trim() && !this.files.length) this.setUrl(t);
+        if (t.split(/\s+/).every(looksLikeURL) && !this.url.trim() && !this.files.length && this.s.autoPaste) { this.setUrl(t); this.#autoFilled = this.url; }
+    }
+    #askAboutAutoPaste() { if (this.s.autoPaste && !this.s.autoPasteKept) this.autoPasteQuestion = true; }
+    /// Ctrl+V (or Paste in the menu) in the link field, just before it happens. Pasting over the selected text changes nothing
+    /// in the field, so only this tells.
+    #pasted(text) {
+        const keys = linkKeys(text);
+        if (this.#autoFilled && this.url === this.#autoFilled && keys && keys === linkKeys(this.url)) { this.#askAboutAutoPaste(); this.changed(); }
     }
     /// Text YTD itself puts on the clipboard is not offered back as a link.
     copy(text) { this.#lastClip = text.trim(); return this.host.writeClipboard(text); }
@@ -180,7 +198,7 @@ export class Model {
         if (this.#commandLink && this.link !== this.#commandLink) this.#dropOneVideo();
         const id = ++this.#fetchId;
         for (const p of this.#fetchProcs) killTree(p);
-        Object.assign(this, { info: null, fetchError: null, fetchCanRetry: false, fetchNeedsLogin: false, pendingDownload: false, playlist: null, wholePlaylist: false, skipped: new Set(), audioLang: null, subLang: null });
+        Object.assign(this, { info: null, fetchError: null, fetchCanRetry: false, fetchNeedsLogin: false, pendingDownload: false, playlist: null, wholePlaylist: false, skipped: new Set(), audioLang: null });
         const u = this.several ? null : this.link;
         this.fetching = !!u;                       // not a link (yet): say so only if Download is pressed
         this.changed();
@@ -374,11 +392,10 @@ export class Model {
     // ---------- downloads ----------
 
     currentOptions() {
-        const s = this.s, i = this.info, text = s.kind === 'subs', all = ytdlpExtra(s.advValues, s.advText).args, extra = text ? networkArgs(all) : all;
-        const track = this.subLang ?? i?.subChoices?.[0]?.code;
-        return newOptions({ kind: s.kind, maxHeight: s.maxHeight, codec: s.codec, audioFormat: s.audioFormat, textFormat: s.textFormat, audioLang: text ? null : this.audioLang,
-                            subs: s.wantSubs && !text, thumb: s.wantThumb && !text, infoFile: s.wantInfo && !text,
-                            maxH264: i?.maxH264 ?? 1080, videoMax: i?.maxHeight ?? null, subTracks: text ? (i ? (track ? [track] : []) : null) : i?.subTracks?.all ?? null, embed: s.embedMeta,
+        const s = this.s, i = this.info, extra = ytdlpExtra(s.advValues, s.advText).args;
+        return newOptions({ kind: s.kind, maxHeight: s.maxHeight, codec: s.codec, audioFormat: s.audioFormat, audioLang: this.audioLang,
+                            subs: s.wantSubs, thumb: s.wantThumb, infoFile: s.wantInfo,
+                            maxH264: i?.maxH264 ?? 1080, videoMax: i?.maxHeight ?? null, subTracks: i?.subTracks?.all ?? null, embed: s.embedMeta,
                             extra: extra.length ? extra : null, ffmpeg: ffStep(s, this.hw) });
     }
     /// The same choices for a video whose details aren't known yet (they describe the one in the link field).
@@ -386,8 +403,6 @@ export class Model {
         const o = this.currentOptions(), extra = withoutFixedName(o.extra ?? []);
         return { ...o, extra: extra.length ? extra : null, maxH264: 1080, videoMax: null, subTracks: null, audioLang: null };
     }
-    /// Only the text is wanted, and this video has none.
-    get noText() { return this.s.kind === 'subs' && !!this.info && !this.downloadsPlaylist && (this.info.isLive || !this.info.subChoices?.length); }
     /// The playlist's videos that are wanted, each with its number in the list.
     get chosen() { return (this.playlist?.entries ?? []).map((e, i) => ({ e, index: i + 1 })).filter(({ e }) => !this.skipped.has(e.url)); }
     /// The user chose (or the link only allows) downloading the whole playlist.
@@ -399,7 +414,7 @@ export class Model {
     }
     get canDownload() {
         if (this.files.length) return !this.missing.length && !!this.fileRecipe && !(this.fileRecipe === 'custom' && !this.#fileStep(this.files[0]));
-        if (this.noText || (this.downloadsPlaylist && !this.chosen.length)) return false;
+        if (this.downloadsPlaylist && !this.chosen.length) return false;
         const rangesOK = !this.useRanges || this.info?.isLive || this.downloadsPlaylist || this.several || this.ranges.every((r) => !this.rangeProblem(r));
         return !this.missing.length && rangesOK && !this.fetchError
             && (!!this.info || this.fetching || this.several || this.downloadsPlaylist || (!this.link && !!this.url.trim()));
@@ -714,6 +729,8 @@ export class Model {
 
     actions = {
         url: (t) => this.setUrl(String(t), true),
+        pasted: (t) => this.#pasted(String(t)),
+        keepAutoPaste: (keep) => { if (keep) this.save('autoPasteKept', true); else this.save('autoPaste', false); this.autoPasteQuestion = false; this.changed(); },
         drop: (t) => { if (linksIn(t).length) this.setUrl(t); },
         files: (list) => this.addFiles(list.map(String).slice(0, 200)),
         chooseFiles: async () => { const list = await this.host.chooseFiles(); if (list.length) await this.addFiles(list); },
@@ -727,7 +744,6 @@ export class Model {
             this.changed();
         },
         audioLang: (l) => { this.audioLang = this.info?.audioLangs.slice(1).includes(l) ? l : null; this.changed(); },
-        subLang: (l) => { this.subLang = this.info?.subChoices?.some((c) => c.code === l) ? l : null; this.changed(); },
         report: (id) => this.report(id),
         sendReport: (t) => this.sendReport(String(t)),
         copyText: (t) => this.copy(String(t)),
@@ -739,6 +755,7 @@ export class Model {
             this.save(k, v);
             if (k === 'language') { this.#applyLanguage(); this.host.themeChanged(this.s); }
             if (k === 'appearance') this.host.themeChanged(this.s);
+            if (k === 'autoPaste' && !v) this.autoPasteQuestion = false;
             if (k === 'soundName') this.host.playSound(v);
             if (k === 'firefoxProfile') this.cookieProblem = null;
             if (k === 'shortcutOn' || k === 'shortcut') this.applyShortcut();
@@ -838,7 +855,7 @@ export class Model {
         return {
             hebrew: Lang.hebrew, rev: this.rev, url: this.url, settings, outputDir: shortHome(s.outputDir),
             info: this.info ? info : null, formatRows, fetching: this.fetching, fetchError: this.fetchError, fetchCanRetry: this.fetchCanRetry, fetchNeedsLogin: this.fetchNeedsLogin,
-            focus: this.focus, links: this.links.length, noText: this.noText, audioLang: this.audioLang, subLang: this.subLang, shortcutTaken: this.shortcutTaken,
+            focus: this.focus, links: this.links.length, autoPasteQuestion: this.autoPasteQuestion, audioLang: this.audioLang, shortcutTaken: this.shortcutTaken,
             files: this.files, fileRecipes: this.files.length ? this.fileRecipes : [], fileRecipe: this.files.length ? this.fileRecipe : null,
             pendingDownload: this.pendingDownload, canDownload: this.canDownload, downloadsPlaylist: this.downloadsPlaylist,
             playlist: pl ? { title: pl.title, count: pl.entries.length, chosen: this.chosen.length, skipped: [...this.skipped], thumbnail: pl.entries[0].thumbnail } : null, wholePlaylist: this.wholePlaylist,

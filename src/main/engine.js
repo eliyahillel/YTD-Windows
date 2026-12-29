@@ -11,7 +11,7 @@ import { MTIME_FLAG, hebrewToo, firstSection, shellJoin, sizePlan, smallArgs, wi
 import { classify, friendlyError } from '../core/errors.js';
 import { changesLength, convertedTo, extraArgs, hasExtras, needsConversion, optionArgs, overriddenExtension, overridesFormat, plainNames, wantsUploadDate } from '../core/options.js';
 import { formatsUnknown, recordsInMpegts, sameVideoLink, videoInfo } from '../core/info.js';
-import { cutSrt, transcript } from '../core/srt.js';
+import { cutSrt } from '../core/srt.js';
 import { env, isWin, shortHome } from './env.js';
 import { Tools } from './tools.js';
 import { interrupt, killTree, runProcess, running } from './run.js';
@@ -44,7 +44,7 @@ export function titleField(job, dir, suffix, win = isWin) {
 }
 
 export function buildArgs(m, job, { attempt = 1, cookies = [], hw = 'cpu', win = isWin } = {}) {
-    const real = job.workDir ?? jobDir(m, job), esc = (s) => s.replaceAll('%', '%%');
+    const real = jobDir(m, job), esc = (s) => s.replaceAll('%', '%%');
     const dir = esc(real).replace(/[\\/]+$/, '');
     // "Plain ASCII file names": no spaces, brackets or Hebrew in what YTD itself adds either
     const plain = plainNames(job.opts), number = job.index != null ? String(job.index).padStart(Math.max(2, job.indexWidth), '0') : null;
@@ -74,7 +74,7 @@ export function buildArgs(m, job, { attempt = 1, cookies = [], hw = 'cpu', win =
     if (job.fix.forceOverwrite) a.push('--force-overwrites');
     const o = job.fix.noEmbed ? { ...job.opts, embed: false } : job.opts;
     a.push(...optionArgs(o, { softwareEncode: job.fix.softwareEncode, isLive: job.info.isLive, hw, mpegts: recordsInMpegts(job.info, o) }));
-    if (job.range && !job.info.isLive && o.kind !== 'subs') {
+    if (job.range && !job.info.isLive) {
         const [s, e] = job.range;
         // the whole video's chapters don't belong in a clip: players would show it as long as the video
         a.push('--download-sections', `*${s.toFixed(3)}-${e != null ? e.toFixed(3) : 'inf'}`, '--force-keyframes-at-cuts', '--no-embed-chapters');
@@ -85,7 +85,6 @@ export function buildArgs(m, job, { attempt = 1, cookies = [], hw = 'cpu', win =
     // File name ends with what was downloaded, e.g. "[1080p60 H264]" or "[MP3]"
     let tag;
     if (overridesFormat(o)) tag = plain ? '_%(height&{}p_|)s%(format_id)s' : ' [%(height&{}p |)s%(format_id)s]';
-    else if (o.kind === 'subs') tag = '';
     else if (o.kind === 'audio') tag = plain ? `_${o.audioFormat.toUpperCase()}` : ` [${o.audioFormat.toUpperCase()}]`;
     else {
         // the codec that is really in the file (a site may not have the one that was asked for); a clip or a conversion
@@ -154,7 +153,7 @@ function handleLine(m, job, line, isErr) {
         // on the case; stop here and decide ourselves, before anything is touched.
         // (A short download can be over before this line is read: a file made since the attempt began is its own.)
         const target = finalPath(job);
-        if (job.opts.kind !== 'subs' && !job.fix.forceOverwrite && !job.qualityAbort && !job.existingFile && exists(target) && !ownFile(m, job, target)) {
+        if (!job.fix.forceOverwrite && !job.qualityAbort && !job.existingFile && exists(target) && !ownFile(m, job, target)) {
             job.existingFile = target;
             stopAtOnce(job);
         }
@@ -607,36 +606,11 @@ async function runFile(m, job) {
     return finish(m, job, null);
 }
 
-/// The text of a video that was asked for without the video: the files yt-dlp left in the work folder become subtitles or
-/// a transcript in the downloads folder. Nothing that is already there is replaced. → an error's text, or null.
-async function takeText(m, job) {
-    const o = job.opts, dir = jobDir(m, job), made = [];
-    for (const n of (await readdir(job.workDir)).filter((f) => f.endsWith('.srt')).sort()) {
-        let text = await readFile(path.join(job.workDir, n), 'utf8');
-        if (job.range) text = cutSrt(text, ...job.range);
-        if (o.textFormat === 'txt') text = transcript(text) ?? '';
-        if (!text.trim()) continue;
-        // ("en-orig" is English; "iw" is Hebrew's old code; Notepad and Excel recognize Hebrew by the mark at the start)
-        const m2 = /^(.*)\.([A-Za-z]{2,3}(?:-[\w-]+)?)\.srt$/.exec(n), lang = m2 && '.' + m2[2].replace(/-orig$/, '').replace(/^iw\b/, 'he');
-        const name = m2 ? m2[1] : path.parse(n).name, data = o.textFormat === 'txt' ? '\uFEFF' + text.replace(/\r?\n/g, '\r\n') : text;
-        for (let i = 1; ; i++) {
-            const to = path.join(dir, `${name}${i > 1 ? ` (${i})` : ''}${lang ?? ''}.${o.textFormat}`);
-            if (exists(to) && await readFile(to, 'utf8').catch(() => null) !== data) continue;           // another text by that name
-            job.alreadyExisted = exists(to);
-            await writeFile(to, data);
-            made.push(to);
-            break;
-        }
-    }
-    job.output = made[0] ?? null;
-    return made.length ? null : L('אין כתוביות לסרטון הזה', 'This video has no subtitles');
-}
-
 // ---------- one download, from start to end ----------
 
 export async function runJob(m, job) {
     if (job.source) return runFile(m, job);
-    try { return await download(m, job); } finally { if (job.workDir) { await rm(job.workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); job.workDir = null; } }
+    return download(m, job);
 }
 
 async function download(m, job) {
@@ -651,10 +625,9 @@ async function download(m, job) {
     if (problem) return fail(m, job, problem);
 
     // Playlist entries don't know their formats; look them up when the choice depends on it
-    const o = job.opts, wasLive = job.restored && job.info.isLive, text = o.kind === 'subs';
-    if (text) job.workDir = await mkdtemp(path.join(os.tmpdir(), 'ytd-text-'));
+    const o = job.opts, wasLive = job.restored && job.info.isLive;
     if (wasLive) await rescueRecording(job);
-    if (wasLive || text && !o.subTracks || formatsUnknown(job.info) && o.kind === 'video' && o.codec === 'h264' && (o.maxHeight === 0 || o.maxHeight > 1080)) {
+    if (wasLive || formatsUnknown(job.info) && o.kind === 'video' && o.codec === 'h264' && (o.maxHeight === 0 || o.maxHeight > 1080)) {
         job.detail = L('בודק אילו איכויות זמינות…', 'Checking available qualities…');
         m.changed();
         const res = await m.fetchJSON(job.info.url, { useCookies: cookiesActive(m, job), clientStep: job.fix.extractStep === 1 ? 1 : 0 });
@@ -663,7 +636,6 @@ async function download(m, job) {
             job.learn();
         }
     }
-    if (text && o.subTracks && !o.subTracks.length) return fail(m, job, L('אין כתוביות לסרטון הזה', 'This video has no subtitles'));
     const from = firstSection(o.extra ?? []), length = job.info.duration;
     if (from != null && length != null && from >= length) {
         return fail(m, job, L(`הקטע שבפרמטרים של "מתקדם" מתחיל ב-${formatTime(from)}, אבל הסרטון נגמר ב-${formatTime(length)}`, `The part in the Advanced parameters starts at ${formatTime(from)}, but the video ends at ${formatTime(length)}`));
@@ -754,13 +726,9 @@ async function download(m, job) {
         }
 
         const failure = job.stalled ? 'network' : r.status === 0 ? null : classify(err, job.lastPP);
-        if (text && !failure) {
-            const problem = await takeText(m, job);
-            return problem ? fail(m, job, problem) : finish(m, job, job.alreadyExisted ? L('הקובץ כבר היה קיים', 'File already existed') : null);
-        }
         // Judge by the file, not only by the exit code: yt-dlp can report an error after the video itself is safely on
         // disk (a subtitle or cover failed), and can report success for a broken file.
-        if (!text && (!failure || (job.output && failure !== 'convert'))) {
+        if (!failure || (job.output && failure !== 'convert')) {
             const { v, got, want } = await validate(m, job, false);
             const again = (max, text) => {
                 if (fix().validationTries >= max) return false;

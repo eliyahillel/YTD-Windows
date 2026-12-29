@@ -50,7 +50,6 @@ export class Job {
     process = null;
     cancelRequested = false;
     cancelledByUser = false;
-    workDir = null;              // only the text is wanted: a folder of its own until the text is ready
     basePath = null;
     lastPP = null;
     stalled = false;
@@ -88,7 +87,7 @@ export class Job {
         this.#route();
         o.maxH264 = i.maxH264;
         o.videoMax = i.maxHeight;
-        o.subTracks = o.kind === 'subs' ? (i.subChoices ?? []).slice(0, 1).map((c) => c.code) : i.subTracks?.[o.autoSubs === false ? 'own' : 'all'] ?? null;
+        o.subTracks = i.subTracks?.[o.autoSubs === false ? 'own' : 'all'] ?? null;
     }
 
     get isActive() { return this.state === 'running' || this.state === 'processing'; }
@@ -96,7 +95,7 @@ export class Job {
 
     static fromHistory(h) {
         const p = h.pending;
-        const j = new Job(historyInfo(h), p ? newOptions(p.opts) : newOptions({ kind: h.text ? 'subs' : h.audio ? 'audio' : 'video' }),
+        const j = new Job(historyInfo(h), p ? newOptions(p.opts) : newOptions({ kind: h.audio ? 'audio' : 'video' }),
                           p?.hasRange ? [p.rangeStart, p.rangeEnd ?? null] : null);
         j.date = new Date(h.date);
         j.source = h.source ?? null;
@@ -113,7 +112,7 @@ export class Job {
     toHistory() {
         const i = this.info, r = this.range;
         return { videoID: i.id, ...(i.idIsFileName && { idIsFileName: true }), url: i.url, title: i.title, uploader: i.uploader, thumbnail: i.thumbnail, subtitle: this.subtitle, detail: this.detail,
-                 output: this.output, date: this.date.toISOString(), audio: this.opts.kind === 'audio', ...(this.opts.kind === 'subs' && { text: true }), ...(this.source && { source: this.source }),
+                 output: this.output, date: this.date.toISOString(), audio: this.opts.kind === 'audio', ...(this.source && { source: this.source }),
                  pending: this.state === 'done' ? null : { opts: this.opts, hasRange: !!r, rangeStart: r?.[0] ?? 0, rangeEnd: r?.[1] ?? null,
                      rangeName: this.rangeName, nameTimes: this.nameTimes, folder: this.folder, index: this.index, indexWidth: this.indexWidth, duration: i.duration,
                      outDir: this.outDir, bridgeID: this.bridgeID, live: i.isLive, basePath: i.isLive ? this.basePath : null, ...(this.unread && { unread: true }) } };

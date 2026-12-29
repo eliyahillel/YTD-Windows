@@ -13,17 +13,18 @@ export function codecFamily(vcodec) {
     if (v.startsWith('av01') || v.startsWith('av1')) return 'av1';
     return null;
 }
-export const textTitle = (f) => (f === 'txt' ? L('תמלול (TXT)', 'Transcript (TXT)') : L('כתוביות (SRT)', 'Subtitles (SRT)'));
 export const audioTitle = (f) => (f === 'mp3' ? 'MP3' : L('M4A (מקורי)', 'M4A (original)'));
 
 /// Options of one download. Plain data (saved with unfinished downloads):
-/// kind ('video', 'audio', or 'subs': only the text), maxHeight (0 = best), codec, audioFormat, textFormat (srt or txt),
+/// kind ('video' or 'audio'), maxHeight (0 = best), codec, audioFormat,
 /// audioLang (null: the language the video was made in), subs, thumb, infoFile, maxH264 (the highest height this video has
 /// natively in H.264), videoMax, exactCut (a clip: cut precisely, which re-encodes to H.264), embed, autoSubs
 /// (null/true: also automatic subtitles), subTracks (the video's own Hebrew and English tracks; null = not known), extra (more yt-dlp parameters), ffmpeg (a step after the download).
 export function newOptions(o = {}) {
-    return { kind: 'video', maxHeight: 0, codec: 'h264', audioFormat: 'mp3', textFormat: 'srt', audioLang: null, subs: false, thumb: false, infoFile: false,
-             maxH264: 100_000, videoMax: null, exactCut: false, embed: true, autoSubs: null, subTracks: null, extra: null, ffmpeg: null, ...o };
+    const out = { kind: 'video', maxHeight: 0, codec: 'h264', audioFormat: 'mp3', audioLang: null, subs: false, thumb: false, infoFile: false,
+                  maxH264: 100_000, videoMax: null, exactCut: false, embed: true, autoSubs: null, subTracks: null, extra: null, ffmpeg: null, ...o };
+    if (out.kind !== 'video' && out.kind !== 'audio') out.kind = 'video';
+    return out;
 }
 
 const flagName = (a) => (a.startsWith('--') ? a.split('=')[0] : a);
@@ -85,7 +86,6 @@ export const needsConversion = (o) => o.kind === 'video' && o.codec === 'h264' &
 
 export function optionsSummary(o, isLive = false) {
     const p = [];
-    if (o.kind === 'subs') return [textTitle(o.textFormat), ...(o.subTracks?.length === 1 ? [languageName(o.subTracks[0])] : [])].join(' · ');
     if (o.kind === 'audio') p.push(o.audioFormat.toUpperCase());
     else {
         const t = targetHeight(o);
@@ -107,10 +107,6 @@ export function optionsSummary(o, isLive = false) {
 /// `mpegts`: how a live stream is written while it is recorded (see `recordsInMpegts` in info.js).
 export function optionArgs(o, { softwareEncode = false, isLive = false, hw = 'cpu', mpegts = true } = {}) {
     let a;
-    if (o.kind === 'subs') {
-        // only the text. An error counts here (no --ignore-errors): there is nothing else to save
-        return ['--skip-download', '--write-subs', '--write-auto-subs', '--sub-langs', (o.subTracks?.length ? o.subTracks.join(',') : 'he,iw,en,en-(?!orig).*') + ',-live_chat', '--convert-subs', 'srt', '--sleep-subtitles', '1'];
-    }
     // "lang" in the sorting: the language the video was made in comes before the file type, or a dubbed AAC would win
     // over the original Opus. A language that was picked is asked for by name.
     const lang = o.audioLang && `[language=${o.audioLang}]`;
@@ -157,14 +153,4 @@ export function optionArgs(o, { softwareEncode = false, isLive = false, hw = 'cp
     if (o.thumb) a.push('--write-thumbnail', '--convert-thumbnails', 'jpg');
     if (o.embed) a.push('--embed-metadata', '--embed-thumbnail', '--convert-thumbnails', 'jpg');
     return a;
-}
-
-/// From the advanced parameters, only those about the connection: the rest is about a picture and a sound that a download
-/// of the text alone doesn't have.
-export function networkArgs(extra) {
-    const alone = ['-4', '-6', '--force-ipv4', '--force-ipv6', '--no-check-certificates', '--legacy-server-connect'];
-    const valued = ['-r', '--limit-rate', '--proxy', '--geo-verification-proxy', '--xff', '--extractor-args', '--socket-timeout', '--retries', '--referer', '--add-headers', '--add-header',
-                    '--user-agent', '--impersonate', '--source-address', '--sleep-requests', '-u', '--username', '-p', '--password', '--video-password'];
-    const ex = extra ?? [];
-    return ex.filter((a, i) => alone.includes(a) || valued.includes(a) || valued.includes(ex[i - 1]) || valued.some((f) => f.startsWith('--') && a.startsWith(f + '=')));
 }
