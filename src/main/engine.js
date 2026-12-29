@@ -537,6 +537,7 @@ async function finish(m, job, note, warning = false, processExisting = false) {
     const size = sizeOf(job.output ?? '');
     Object.assign(job, { state: 'done', progress: 1, warning, date: new Date(),
                          detail: [note ?? L('הושלם', 'Done'), size ? fileSize(size) : ''].filter(Boolean).join(' · ') });
+    m.saveHistory();                      // before anything that takes time: whoever quits now has a finished download, not an unfinished one
     await cleanPartials(m, job);          // nothing half-made stays next to the finished file
     job.note(`DONE: ${job.detail}`);
     ended(m, job);
